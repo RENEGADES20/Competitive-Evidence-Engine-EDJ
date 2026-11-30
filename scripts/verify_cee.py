@@ -918,6 +918,14 @@ def feature_filters(page, base, rec, ctx):
     wait_idle(page)
     side = page.locator("[data-testid='stSidebar']")
     side.get_by_text("Filters", exact=True).wait_for(timeout=RENDER_TIMEOUT_S * 1000)
+    # search-mode: main draws the Exact match / Smart search switch locked, with a pointer to exp/hybrid
+    text = " ".join(side.inner_text().split())
+    radios = side.locator("[data-testid='stRadio'] input")
+    locked = radios.count() == 2 and all(radios.nth(i).is_disabled() for i in range(2))
+    branch_hint = "exp/hybrid branch" in text
+    ok = "Search mode" in text and "Smart search" in text and (locked or not branch_hint)
+    rec.step("Look at the sidebar's Search mode", "switch shown; locked when it points at exp/hybrid", ok,
+             f"locked={locked}, branch hint={branch_hint}")
     side.locator("[data-testid='stMultiSelect'] input").click()
     page.get_by_role("option", name=re.compile(rf"^{FILTER_FIRM} ")).click()
     page.keyboard.press("Escape")

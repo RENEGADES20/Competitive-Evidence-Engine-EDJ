@@ -502,6 +502,23 @@ DEMO_ENTER_JS = """<script>
 ASK_CAPTION = ("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
                "Raymond James. Every point in the answer links to the stored document it comes from; "
                "if nothing is stored, the answer says so.")
+# Search mode: main searches with keywords only (Exact match). The switch is drawn locked so a reader knows
+# Smart search (keywords + meaning) exists; it runs on the exp/hybrid branch (README, "Hybrid search").
+MODE_LABELS = {"fts": "Exact match", "hybrid": "Smart search"}
+SMART_ON_BRANCH = ("Smart search (keywords + meaning) runs on the exp/hybrid branch. Switch to that branch "
+                   "to use it (README, \"Hybrid search\"). This version uses Exact match.")
+
+
+def search_mode_sidebar() -> str:
+    """Locked Exact match / Smart search switch; always returns "fts" on main."""
+    with st.sidebar:
+        st.markdown("**Search mode**")
+        st.radio("Search mode", list(MODE_LABELS), index=0, format_func=MODE_LABELS.get, key="search_mode",
+                 disabled=True, label_visibility="collapsed")
+        st.caption(SMART_ON_BRANCH)
+    return "fts"
+
+
 ASK_PLACEHOLDER = "What does Edward Jones's 10-K say about its number of financial advisors?"
 EMPTY_TEXT = ("No question yet. Type one above and click Ask; the answer appears here, "
               "with a link to the source of every point.")
@@ -593,6 +610,7 @@ def demo_page(filters: dict | None = None) -> None:
 def render() -> None:
     _ticker()
     filters = filters_sidebar()
+    search_mode_sidebar()   # locked on main: Smart search is on exp/hybrid
     if demo_toggle():   # #299: demo mode replays the fixture's answers; live mode below is unchanged
         demo_page(filters)
         return
