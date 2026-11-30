@@ -22,6 +22,7 @@ import re
 import time
 
 from cee.answer import prompt as P
+from cee.answer.llm import source_owner
 from cee.answer.matrix import EvidenceMatrix, holds, row_name
 from cee.answer.schema import Adjacent, Answer, Gap, llm_output_schema
 from cee.config import settings
@@ -122,7 +123,7 @@ def source_line(h) -> str:
     dated = (f"period n/a, page content as of {h.published_at} (undated web page)"
              if getattr(h, "date_basis", "source") == "retrieved"
              else f"period {h.period_end or 'n/a'}, published {h.published_at}")
-    where = f"{h.entity_id or 'Research'} {h.doc_type}{seg}, {dated}, {h.section or ''}"
+    where = f"{source_owner(h)} {h.doc_type}{seg}, {dated}, {h.section or ''}"
     if h.page:
         where += f", p.{h.page}"
     return f'<source id="{h.chunk_id}" from="{where}"/>'

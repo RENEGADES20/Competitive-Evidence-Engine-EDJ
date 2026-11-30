@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+from functools import lru_cache
 from pathlib import Path
 
 from cee.config import MANIFEST_PATH, resolve_path
@@ -42,6 +43,19 @@ def sha256_file(path: Path) -> str:
 def read_manifest(path: Path = MANIFEST_PATH) -> list[dict]:
     with open(path, encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
+
+
+@lru_cache(maxsize=1)
+def _publishers(path: str) -> dict[str, str]:
+    try:
+        return {r["doc_id"]: (r.get("publisher") or "").strip() for r in read_manifest(Path(path))}
+    except OSError:
+        return {}
+
+
+def publisher_of(doc_id: str, path: Path = MANIFEST_PATH) -> str:
+    """The manifest's publisher for a research document (#258), or "" when none is recorded."""
+    return _publishers(str(path)).get(doc_id, "")
 
 
 def upsert_row(row: dict, path: Path = MANIFEST_PATH) -> None:
