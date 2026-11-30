@@ -483,35 +483,56 @@ def has_failed_calls(r: Result | None) -> bool:
     return plan_failed or any(c.get("failed_call") or c.get("invalid") for c in calls)
 
 
-DEMO_KEY = "demo_mode"   # #299: the sidebar's Demo toggle (default from ?demo=1 or CEE_DEMO=1)
-DEMO_HELP = ("Replays prepared answers for the 30 evaluation questions; no model is called. "
-             "Also on with ?demo=1 in the address or CEE_DEMO=1.")
+DEMO_KEY = "demo_mode"   # #299: the Demo toggle (default from ?demo=1 or CEE_DEMO=1)
+DEMO_QUESTION_KEY = "demo_question"   # #301: the combo box that stands in for the Question box in demo mode
+# The live page's wording, shared by both modes so they cannot drift apart (#301)
+ASK_CAPTION = ("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
+               "Raymond James. Every point in the answer links to the stored document it comes from; "
+               "if nothing is stored, the answer says so.")
+ASK_PLACEHOLDER = "What does Edward Jones's 10-K say about its number of financial advisors?"
+EMPTY_TEXT = ("No question yet. Type one above and click Ask; the answer appears here, "
+              "with a link to the source of every point.")
 
 
 def demo_toggle() -> bool:
-    """#299: a small, muted toggle at the bottom of the sidebar (after the filters)."""
+    """#301: a small, muted toggle pinned to the bottom-left corner of the window (components.CSS,
+    .st-key-cee-demo, position:fixed). It is drawn in the main area, not the sidebar: a collapsed sidebar is moved
+    off-screen with a transform, which would take a fixed child with it. No help, no caption: the toggle is the only
+    visible sign of the mode."""
     from cee.app.demo.replay import demo_default
     if DEMO_KEY not in st.session_state:
         st.session_state[DEMO_KEY] = demo_default(st.query_params)
-    with st.sidebar.container(key="cee-demo"):
-        on = st.toggle("Demo", key=DEMO_KEY, help=DEMO_HELP)
-        if on:
-            st.caption("Demo mode is on: the filters above are ignored.")
+    with st.container(key="cee-demo"):
+        on = st.toggle("Demo", key=DEMO_KEY)
     return bool(on)
 
 
-def _on_demo_pick() -> None:
-    from cee.app.demo.replay import entries
-    pick = st.session_state.get("demo_pick")
-    text = next((e["text"] for e in entries() if e["id"] == pick), None)
-    if text:
-        st.session_state["demo_question"] = text
+def demo_entry(value, fx: dict) -> dict | None:
+    """#301: the fixture entry for the combo box's value: a listed question maps to its entry, typed text is matched
+    (id, exact or close wording); None when nothing is close."""
+    from cee.app.demo import replay as demo
+    text = (value or "").strip()
+    return next((e for e in demo.entries(fx) if e["text"] == text), None) or demo.match(text, fx)
+
+
+def demo_no_match() -> None:
+    """#301: a question with no close match gets what live shows when nothing is stored for it (a refuse answer built
+    by code, validate.empty_retrieval_answer), so nothing reveals the mode."""
+    from types import SimpleNamespace
+
+    from cee.answer.validate import empty_retrieval_answer
+    a = empty_retrieval_answer(SimpleNamespace(unmapped=[], entities=[]))
+    ui.behavior_header(BEHAVIOR_TEXT[a.behavior], a.behavior)
+    st.caption(BEHAVIOR_HELP[a.behavior])
+    for g in a.gaps:
+        ui.gap_box(g.what, g.suggested_source, g.flags)
 
 
 def demo_page() -> None:
-    """#299: the Ask page in demo mode. A dropdown of the 30 prepared questions fills the box; Ask replays the
-    prepared result (no call to cee.ask.ask, no model, no search). Filters are ignored. The replayed answer is kept in
-    st.session_state["last_answer_demo"], so a rerun redraws it without replaying."""
+    """#299/#301: the Ask page in demo mode, identical to live except the question box: one "Question" combo box,
+    typeable and with a dropdown of the 30 questions. Ask replays the fixture's result (no call to cee.ask.ask, no
+    model, no search). Filters are ignored. The replayed answer is kept in st.session_state["last_answer_demo"], so a
+    rerun redraws it without replaying."""
     from cee.app.demo import replay as demo
     fx = demo.load_fixture()
     by_id = {e["id"]: e for e in demo.entries(fx)}
@@ -519,22 +540,19 @@ def demo_page() -> None:
     with left:
         ui.eyebrow("Evidence, not opinion")
         ui.hero("What is known, and", "where", "it was said.")
-        st.caption(demo.DEMO_CAPTION)
-        st.selectbox("Prepared question", list(by_id), index=None, key="demo_pick", on_change=_on_demo_pick,
-                     placeholder="Pick one of the 30 prepared questions",
-                     format_func=lambda i: f"{i} · {by_id[i]['text']}")
-        question = st.text_input("Question", key="demo_question",
-                                 placeholder="Or type one of them; close wording is matched")
+        st.caption(ASK_CAPTION)
+        question = st.selectbox("Question", [e["text"] for e in by_id.values()], index=None, key=DEMO_QUESTION_KEY,
+                                accept_new_options=True, placeholder=ASK_PLACEHOLDER)
         asked = st.button("Ask", type="primary")
     with right:
         s = ui.corpus_stats()
         ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),
                                          ("FIRMS", str(s["firms"]))])
-    if asked:
-        entry = demo.match(question, fx)
+    if asked and (question or "").strip():
+        entry = demo_entry(question, fx)
         if entry is None:
             st.session_state["last_answer_demo"] = None
-            st.info(demo.NO_MATCH_TEXT)
+            demo_no_match()
             return
         took = demo.replay(entry, fx)
         st.session_state["last_answer_demo"] = (entry["id"], took)
@@ -543,14 +561,13 @@ def demo_page() -> None:
     if last and last[0] in by_id:
         demo.show(by_id[last[0]], fx, last[1])
         return
-    ui.empty_state("Demo mode. Pick a prepared question above and click Ask; the answer is replayed with the "
-                   "evidence it cites.")
+    ui.empty_state(EMPTY_TEXT)
 
 
 def render() -> None:
     _ticker()
     filters = filters_sidebar()
-    if demo_toggle():   # #299: demo mode replays prepared answers; live mode below is unchanged
+    if demo_toggle():   # #299: demo mode replays the fixture's answers; live mode below is unchanged
         demo_page()
         return
     run: Run | None = st.session_state.get("ask_run")
@@ -562,10 +579,8 @@ def render() -> None:
     with left:
         ui.eyebrow("Evidence, not opinion")
         ui.hero("What is known, and", "where", "it was said.")
-        st.caption("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
-                   "Raymond James. Every point in the answer links to the stored document it comes from; "
-                   "if nothing is stored, the answer says so.")
-        question = st.text_input("Question", placeholder="What does Edward Jones's 10-K say about its number of financial advisors?")
+        st.caption(ASK_CAPTION)
+        question = st.text_input("Question", placeholder=ASK_PLACEHOLDER)
         asked = st.button("Ask", type="primary", disabled=busy) and not busy
         if busy:
             st.caption(ASK_BUSY_TEXT)
@@ -593,8 +608,7 @@ def render() -> None:
         return
     last = st.session_state.get("last_answer")
     if not last:
-        ui.empty_state("No question yet. Type one above and click Ask; the answer appears here, "
-                       "with a link to the source of every point.")
+        ui.empty_state(EMPTY_TEXT)
         return
     run = st.session_state.get("ask_run")
     if fresh is not None:

@@ -84,5 +84,7 @@ Zero calls at demo time.
 
 ## Progress log
 - 2026-11-29 22:07 - plan written; branch `tl/301-demo-polish` from main 03ceca8; DB up to date (corpus-2026-11-19).
-- 2026-11-29 22:30 - plan review CHANGES REQUESTED (issue comment 7268521964): synthesize stage fix, fixture word
+- 2026-11-29 22:10 - plan review CHANGES REQUESTED (issue comment 7268521964): synthesize stage fix, fixture word
   check, post-replay and no-match AppTest scans, narrower data exclusion, specs/ui.md L157, Q21 "deepseek" checked.
+- 2026-11-29 22:12 - plan approved by the reviewer agent (round 2, issue comment 7268552024); notes: synthesize text in
+  live's shape `f"{REDUCE_RUNNING} (deepseek, one call)"` (W12's provider, never anthropic); log times exact.

@@ -20,10 +20,9 @@ FIXTURE_PATH = Path(__file__).with_name("fixture.json")
 MAX_REPLAY_S = 5.0          # the whole replay, Ask to the full answer (issue #299)
 STAGE_BUDGET_S = 3.6        # the fixture's stage seconds add up to this (typical 3-4 s)
 MATCH_CUTOFF = 0.6
-NO_MATCH_TEXT = ("Demo mode answers the prepared question set only: the 30 evaluation questions. "
-                 "Pick one from the list, or type one of them (close wording is matched).")
-DEMO_CAPTION = ("Demo mode: a prepared answer is replayed. No model is called and nothing is searched; "
-                "every citation still opens the stored passage.")
+MAX_WORDS = 250             # hard cap on an answer's words (#301; target about 150-220)
+# #301: words that would give the mode away; none may be visible outside the toggle's own label
+TELL_RE = re.compile(r"\b(demo|prepared|replay\w*)\b", re.IGNORECASE)
 EVIDENCE_HEADING = "Evidence so far"
 EVIDENCE_FINAL_HEADING = "Evidence"
 PLAN_HEADING = "Plan"
@@ -72,7 +71,7 @@ def _words(text: str) -> set[str]:
 def match(question: str, fixture: dict | None = None, cutoff: float = MATCH_CUTOFF) -> dict | None:
     """The prepared entry for a typed question: an id ("Q4"), the exact text, else the closest text. Close means a
     difflib ratio >= cutoff, or (two or more content words typed) at least that share of the typed words in the
-    question. None when nothing is close (the page then says the demo answers the prepared set only)."""
+    question. None when nothing is close (the page then shows the live "No evidence" result, #301)."""
     text = (question or "").strip()
     if not text:
         return None
@@ -144,6 +143,29 @@ def unmatched_numbers(entry: dict) -> list[str]:
     return sorted(_numbers(body) - allowed, key=lambda v: (len(v), v))
 
 
+def word_count(answer_md: str) -> int:
+    """Words a reader sees: citation markers, heading marks and bullets are not words; a word holds a letter or digit."""
+    body = CITE_RE.sub(" ", answer_md or "")
+    return sum(1 for w in body.split() if re.search(r"[A-Za-z0-9]", w))
+
+
+def tells(text: str, allowed=()) -> list[str]:
+    """#301: each demo / prepared / replay word in text, after removing the allowed data strings (copied verbatim
+    from a source, e.g. the W12 planner's own aspect wording)."""
+    for a in sorted((a for a in allowed if a), key=len, reverse=True):
+        text = text.replace(a, " ")
+    return [m.group(0) for m in TELL_RE.finditer(text or "")]
+
+
+def fixture_tells(entry: dict) -> list[str]:
+    """#301: tell words in what the page shows from the fixture besides the answer: every stage's trace text, the
+    plan line and a log text. The only allowance is the W12 planner's aspect wording (entry["aspects"], checked equal
+    to the W12 report by the builder): Q21's a9 asks which firm "appears most prepared" for the wealth transfer."""
+    allowed = list(entry.get("aspects") or [])
+    texts = [s.get("text", "") for s in entry.get("stages") or []] + [entry.get("plan_text", ""), entry.get("log", "")]
+    return [w for t in texts for w in tells(t or "", allowed)]
+
+
 # ---------- drawing ----------
 
 _sleep = time.sleep
@@ -211,14 +233,21 @@ def answer_body(entry: dict) -> None:
         ui.gap_box(g.get("what", ""), g.get("suggested_source", ""), [])
 
 
+def footer_firms(entry: dict) -> str:
+    """The question's firms as the resolve stage names them (the live footer's firm list)."""
+    first = next((s.get("text", "") for s in entry.get("stages") or [] if s.get("stage") == "resolve"), "")
+    return first.split("firms ", 1)[1] if "firms " in first else "none"
+
+
 def footer(entry: dict, fixture: dict | None = None, seconds: float | None = None) -> None:
+    """The meta line under the answer, in the live footer's shape (#301: no demo wording, no question id). Its
+    container key (cee-answer-meta-Qn) tells the verify driver which answer finished; it is not visible text."""
     import streamlit as st
-    fx = fixture or {}
-    took = f" | replayed in {seconds:.1f} s" if seconds is not None else ""
-    st.markdown(f'<div class="cee-meta">Demo mode: prepared answer {escape(entry["id"])} | '
-                f'{len(entry.get("cards") or [])} evidence cards | written by {escape(str(fx.get("model", "")))} '
-                f'on {escape(str(fx.get("built_at", ""))[:10])} from snapshot {escape(str(fx.get("snapshot", "")))}'
-                f'{took} | model calls now: 0</div>', unsafe_allow_html=True)
+    passages = entry.get("passages")
+    with st.container(key=f"cee-answer-meta-{entry['id']}"):
+        st.markdown(f'<div class="cee-meta">firms: {escape(footer_firms(entry))} | '
+                    + (f"{passages} passages found | " if passages else "")
+                    + f'{len(entry.get("cards") or [])} evidence cards</div>', unsafe_allow_html=True)
 
 
 def show(entry: dict, fixture: dict | None = None, seconds: float | None = None) -> None:
@@ -248,7 +277,7 @@ def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
     answer_slot = st.empty()
     ev_slot = st.empty()
     evidence = ev_slot.container()
-    box = st.status("Building the answer (demo replay)", expanded=True)
+    box = st.status("Building the answer", expanded=True)   # the live labels (#301: no demo wording)
     slot = box.empty()
     steps: dict[str, tuple[str, str]] = {}
     total = len(stages) or 1
@@ -280,7 +309,7 @@ def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
         evidence_list(entry)
     bar.empty()
     took = time.perf_counter() - start
-    box.update(label=f"How this answer was built: {len(steps)} steps in {took:.1f} s (demo replay, prepared answer)",
+    box.update(label=f"How this answer was built: {len(steps)} steps in {took:.1f} s",
                state="complete", expanded=False)
     footer(entry, fixture, took)
     return took

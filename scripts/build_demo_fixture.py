@@ -7,16 +7,17 @@ One-time and offline. For each question it:
      replay of about 3.6 s;
   3. asks the writer model once for a narrative markdown answer with [n] citations to the cards
      (--provider anthropic: Claude Opus, claude-opus-5-5; --provider mock: a code-built answer, no call);
-  4. checks every [n] resolves to a card and every number in the answer appears in the cards;
-  5. writes src/cee/app/demo/fixture.json.
+  4. checks every [n] resolves to a card, every number in the answer appears in the cards, the answer is at most
+     250 words and no shown text says demo / prepared / replay (#301);
+  5. writes src/cee/app/demo/fixture.json, or, when a check fails, .eval-runs/demo-fixture/fixture-rejected-<prompt>.json.
 
 Every real call's request and response go to .eval-runs/demo-fixture/raw/<qid>-<prompt>.json with tokens and cost
 (config/pricing.yaml). A saved response for the same request is reused, never paid for again. --max-calls caps the
 number of new real calls (default 0: a real run must say how many it may make).
 
   python scripts/build_demo_fixture.py                                  # mock answers, 0 calls
-  python scripts/build_demo_fixture.py --provider anthropic --max-calls 30
-  python scripts/build_demo_fixture.py --provider anthropic --only Q4,Q27 --prompt demo-2 --max-calls 2
+  python scripts/build_demo_fixture.py --provider anthropic --only Q1,...,Q30 --prompt demo-3 --max-calls 30
+  python scripts/build_demo_fixture.py --provider anthropic --only Q4,Q27 --prompt demo-4 --max-calls 2
   python scripts/build_demo_fixture.py --check                          # checks the committed fixture only
 """
 from __future__ import annotations
@@ -102,6 +103,19 @@ Additional rules:
   so, and never generalise beyond what the cited cards say (no "filings describe X" when only one card does).
 - Keep it to 200-300 words; never more than 320. Prefer fewer, sharper points to listing every card.
 """}
+# demo-3 (#301): the demo-2 rules with a much shorter length; the same form (direct answer, short Trend / Comparison
+# bullets, brief caveats, inline [n]). The builder rejects an answer over R.MAX_WORDS words.
+PROMPT_FIXES["demo-3"] = PROMPT_FIXES["demo-2"].replace(
+    "- Keep it to 200-300 words; never more than 320. Prefer fewer, sharper points to listing every card.\n", """\
+- Length overrides the format above: about 150-220 words in total, never more than 240 (citation markers are not
+  words). Keep the same form: one or two sentences that answer directly, then short "### Comparison" or "### Trend"
+  bullets (one line each, the sharpest points only, not every card), then a brief "### Caveats and gaps" of two or
+  three short bullets. Cut whatever does not change the answer.
+- Generalise only as far as the cited cards go: a claim about "filings" or "firms" in the plural needs a card for
+  each; with one card, name that one document and firm.
+- Do not use the words "demo", "prepared" or "replay" in the answer.
+""")
+PIPELINE_PROVIDER = "deepseek"   # the W12 run's planner/map/reduce provider; the trace names it as live does (#301)
 
 # ---------- inputs ----------
 
@@ -217,7 +231,7 @@ def plan_text(q: dict) -> str:
 def stages(q: dict, lat: dict | None, n_cards: int, n_caveats: int, n_gaps: int) -> list[dict]:
     """The nine STAGES with replay seconds in the W12 run's proportions, scaled to R.STAGE_BUDGET_S (each at least
     0.12 s, so every line is seen), plus the trace line each shows."""
-    from cee.ask import STAGES
+    from cee.ask import REDUCE_RUNNING, STAGES
     lat = lat or {}
     cells = _cells(q)
     firms = sorted({c.get("entity") for c in cells if c.get("entity")})
@@ -238,11 +252,12 @@ def stages(q: dict, lat: dict | None, n_cards: int, n_caveats: int, n_gaps: int)
                     + f"; {n_cards} evidence cards"),
         "research": (f"Re-search: {research} cell{'' if research == 1 else 's'} re-searched" if research
                      else "Re-search: every sub-question has evidence; nothing re-searched"),
-        "synthesize": "Writing the answer from the evidence cards (prepared answer, no model call now)",
-        "check": "Checking citations: every [n] points to an evidence card",
+        # #301: the live trace's wording (cee.ask: REDUCE_RUNNING, "Checking citations", "Saving the query")
+        "synthesize": f"{REDUCE_RUNNING} ({PIPELINE_PROVIDER}, one call)",
+        "check": "Checking citations",   # completed with the counts once the answer is written (check_text)
         "caveats": f"Adding caveats and gaps: {n_caveats} caveat{'' if n_caveats == 1 else 's'}, "
                    f"{n_gaps} gap{'' if n_gaps == 1 else 's'}",
-        "log": "Demo mode: nothing is saved",
+        "log": "Saving the query",
     }
     # Budget: the five short stages 0.15 s each; plan + search 0.6 s and extract + synthesize the rest, each pair split
     # in the W12 proportion (clamped to 30-70 %), so the cards (extract) always get time to land one by one.
@@ -254,6 +269,35 @@ def stages(q: dict, lat: dict | None, n_cards: int, n_caveats: int, n_gaps: int)
         return {a: total * share, b: total * (1 - share)}
     secs = {**short, **split("decompose", "search", 0.6), **split("extract", "synthesize", rest)}
     return [{"stage": s, "seconds": round(secs[s], 3), "text": texts[s]} for s in STAGES]
+
+
+def check_text(entry: dict) -> str:
+    """The check stage's line in live's shape (cee.ask._check_text): citations matched, claims flagged."""
+    n, bad = len(R.cited_numbers(entry.get("answer_md", ""))), len(R.bad_citations(entry))
+    ok = n - bad
+    return (f"Checking citations: {ok} citation{'' if ok == 1 else 's'} matched, "
+            f"{bad} claim{'' if bad == 1 else 's'} flagged")
+
+
+def entry_problems(entry: dict) -> list[str]:
+    """Why an entry may not go into the fixture: a bad citation, a number not in the cards, an answer over
+    R.MAX_WORDS words (#301), or a demo / prepared / replay word in what the page shows (#301)."""
+    out = []
+    bad, nums = R.bad_citations(entry), R.unmatched_numbers(entry)
+    words = R.word_count(entry.get("answer_md", ""))
+    if bad:
+        out.append(f"bad citations {bad}")
+    if nums:
+        out.append(f"numbers not in the cards {nums}")
+    if words > R.MAX_WORDS:
+        out.append(f"{words} words, over {R.MAX_WORDS}")
+    found = R.fixture_tells(entry) + R.tells(entry.get("answer_md", ""), [entry.get("text", "")])
+    if found:
+        out.append(f"tell words {found}")
+    total = sum(s["seconds"] for s in entry.get("stages") or [])
+    if total > R.MAX_REPLAY_S:
+        out.append(f"stages {total:.2f} s")
+    return out
 
 
 # ---------- the writer call ----------
@@ -341,6 +385,9 @@ def build(provider: str, only: list[str] | None, prompt: str, max_calls: int, ou
         m = q["matrix"]
         entry = {"id": qid, "text": bq["text"], "expected_behavior": bq["expected_behavior"],
                  "behavior": bq["expected_behavior"], "trap": bool(bq.get("trap")), "plan_text": plan_text(q),
+                 # #301: the W12 planner's aspect wording, verbatim (the only allowance of the tell-word check)
+                 "aspects": [a["text"] for a in q["plan"].get("aspects") or []],
+                 "passages": q.get("passages") or 0,
                  "caveats": list(m.get("caveats") or []),
                  "gaps": [{"what": g.get("what", ""), "suggested_source": g.get("suggested_source", "")}
                           for g in m.get("gaps") or []]}
@@ -398,23 +445,28 @@ def build(provider: str, only: list[str] | None, prompt: str, max_calls: int, ou
             print("FAILED " + f)
         raise SystemExit("Some calls failed; their requests are saved; the fixture was not written")
     for entry in entries:
-        bad, nums = R.bad_citations(entry), R.unmatched_numbers(entry)
-        entry["checks"] = {"bad_citations": bad, "unmatched_numbers": nums,
-                           "words": len(re.sub(r"\[[\d,\s;]+\]", "", entry["answer_md"]).split())}
-        if bad or nums:
-            problems.append(f"{entry['id']}: bad citations {bad}, numbers not in the cards {nums}")
+        for s in entry["stages"]:
+            if s["stage"] == "check":
+                s["text"] = check_text(entry)
+        entry["checks"] = {"bad_citations": R.bad_citations(entry), "unmatched_numbers": R.unmatched_numbers(entry),
+                           "words": R.word_count(entry["answer_md"])}
+        problems += [f"{entry['id']}: {p}" for p in entry_problems(entry)]
     fixture = {"version": 1, "snapshot": "corpus-2026-11-19",
                "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "source_run": "docs/results/w12-latency/b-fts (W12 fts, DeepSeek map-reduce)",
                "model": MODEL if provider == "anthropic" else "mock", "questions": entries}
-    out.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    # #301: a flagged build is rejected: it goes next to the raw outputs for review, never over the fixture
+    dest = out if not problems else RUN_DIR / f"fixture-rejected-{prompt}.json"
+    dest.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     log = RUN_DIR / "calls.jsonl"
     with log.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"at": fixture["built_at"], "provider": provider, "prompt": prompt, "only": only,
                             "new_calls": calls, "usd": round(cost, 4), "problems": problems}) + "\n")
-    print(f"Wrote {out} ({len(entries)} questions); new real calls: {calls}; cost ${cost:.4f}")
+    print(f"Wrote {dest} ({len(entries)} questions); new real calls: {calls}; cost ${cost:.4f}")
     for p in problems:
         print("FLAG " + p)
+    if problems:
+        print(f"REJECTED: {len(problems)} problem(s); {out} was not changed")
     return 1 if problems else 0
 
 
@@ -422,10 +474,7 @@ def check(path: Path) -> int:
     fx = json.loads(path.read_text(encoding="utf-8"))
     problems = []
     for e in fx["questions"]:
-        bad, nums = R.bad_citations(e), R.unmatched_numbers(e)
-        total = sum(s["seconds"] for s in e["stages"])
-        if bad or nums or total > R.MAX_REPLAY_S:
-            problems.append(f"{e['id']}: bad citations {bad}, numbers not in the cards {nums}, stages {total:.2f} s")
+        problems += [f"{e['id']}: {p}" for p in entry_problems(e)]
     print(f"{len(fx['questions'])} questions; {len(problems)} flagged")
     for p in problems:
         print("FLAG " + p)
@@ -436,7 +485,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--provider", choices=["mock", "anthropic"], default="mock")
     ap.add_argument("--only", help="comma-separated ids to (re)write; the others keep their saved answer")
-    ap.add_argument("--prompt", default="demo-1", help="prompt version, part of the raw file name")
+    ap.add_argument("--prompt", default="demo-3", help="prompt version, part of the raw file name")
     ap.add_argument("--max-calls", type=int, default=0, help="cap on new real calls (default 0)")
     ap.add_argument("--out", default=str(R.FIXTURE_PATH))
     ap.add_argument("--check", action="store_true", help="only check the fixture at --out")

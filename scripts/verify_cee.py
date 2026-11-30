@@ -72,7 +72,7 @@ LAYOUT_QS = [("Q5", False), ("Q8", False), ("Q24", False), ("Q26", True)]
 # answered row anyway)
 FEATURES = ["ask-answer", "ask-layout", "ask-progress", "open-citation", "gap-path", "invalid-chunk", "download-document", "coverage", "filters", "feedback",
             "architecture-page", "ask-demo", "ask-stop-retry"]
-# ask-demo (#299): the replay of prepared answers (?demo=1); the trap question and the decline question it shows
+# ask-demo (#299, #301): the replay of the fixture's answers (?demo=1); the trap question and the decline question
 DEMO_TRAP_Q, DEMO_DECLINE_Q = "Q4", "Q30"
 DEMO_NO_MATCH_Q = "What is the weather in Paris tomorrow?"
 DEMO_MAX_S = 5.0
@@ -1235,31 +1235,39 @@ def feature_ask_stop_retry(page, base, rec, ctx):
              f"retry_of={run.get('retry_of')}, reused={run.get('reused')}, made={run.get('made')}")
 
 
-# ---------- ask-demo (#299) ----------
+# ---------- ask-demo (#299, #301) ----------
 
-DEMO_CAPTION = "Demo mode: a prepared answer is replayed"
-DEMO_DONE = "model calls now: 0"
+DEMO_EMPTY = "No question yet"
+DEMO_TYPED_Q = "Merrill standalone profitability"   # typed, not listed: matched to Q30 (close wording)
+DEMO_TELL_RE = re.compile(r"\b(demo|prepared|replay\w*)\b", re.IGNORECASE)
 
 
-def demo_pick(page, qid: str) -> str:
-    """Choose a prepared question in the dropdown; returns the text the question box then holds."""
-    pick = page.locator(".st-key-demo_pick input").first
-    pick.wait_for(state="visible", timeout=RENDER_TIMEOUT_S * 1000)
-    pick.click()
-    page.keyboard.type(f"{qid} ·")   # the list is long and virtualised: filter it first
-    page.get_by_role("option", name=re.compile(rf"^{qid} ·")).click()
-    page.wait_for_function("() => { const b = [...document.querySelectorAll('input')].find(i => "
-                           "i.getAttribute('aria-label') === 'Question'); return b && b.value.length > 0; }",
-                           timeout=RENDER_TIMEOUT_S * 1000)
+def demo_combo(page):
+    """The one "Question" combo box (#301): typeable, with a dropdown of the 30 questions."""
+    box = page.locator(".st-key-demo_question input").first
+    box.wait_for(state="visible", timeout=RENDER_TIMEOUT_S * 1000)
+    return box
+
+
+def demo_choose(page, text: str, typed: bool = False) -> None:
+    """Type into the combo box and choose the listed question (exact text) or, typed=True, the typed text itself
+    (Streamlit's "Add: <text>" option, a new option)."""
+    box = demo_combo(page)
+    box.click()
+    page.keyboard.type(text)
+    option = (page.get_by_role("option", name=re.compile(r"^Add: ")) if typed
+              else page.get_by_role("option", name=text, exact=True))
+    option.first.click()
     wait_idle(page)
-    return page.get_by_role("textbox", name="Question").input_value()
+    if page.locator("[role=option]").count():   # after a new option the list stays open over the Ask button;
+        page.mouse.click(5, page.viewport_size["height"] // 2)   # a click on empty space closes it (Escape clears)
+        page.wait_for_function("() => !document.querySelector('[role=option]')", timeout=RENDER_TIMEOUT_S * 1000)
 
 
 def demo_wait_done(page, qid: str) -> float:
-    """Wait for the replay's footer of that question; the seconds since window.__ceeT0 (set just before the Ask
-    click), measured in the browser."""
-    page.wait_for_function("t => document.body.innerText.includes(t)", arg=f"prepared answer {qid} |",
-                           timeout=RENDER_TIMEOUT_S * 1000)
+    """Wait for the footer of that question's answer (its container key names the question; not visible text); the
+    seconds since window.__ceeT0 (set just before the Ask click), measured in the browser."""
+    page.wait_for_selector(f".st-key-cee-answer-meta-{qid}", timeout=RENDER_TIMEOUT_S * 1000)
     took = page.evaluate("() => (performance.now() - window.__ceeT0) / 1000")
     wait_idle(page)
     return took
@@ -1270,53 +1278,107 @@ def demo_click_ask(page) -> None:
     page.get_by_role("button", name="Ask").click()
 
 
+def demo_tells(page, data: list[str]) -> list[str]:
+    """#301: demo / prepared / replay words in the page's visible text, the Demo toggle's own label left out and the
+    fixture's data (question texts, cards, the W12 planner's aspect wording) removed first. Case and spacing are
+    normalised, as CSS may upper-case a label."""
+    text = page.evaluate("""() => { const t = document.querySelector('.st-key-cee-demo'); const d = t ? t.style.display : '';
+        if (t) t.style.display = 'none'; const s = document.body.innerText; if (t) t.style.display = d; return s; }""")
+
+    def norm(s: str) -> str:
+        return " ".join(str(s).casefold().split())
+    text = norm(text)
+    for d in sorted({norm(x) for x in data if x}, key=len, reverse=True):
+        text = text.replace(d, " ")
+    return [m.group(0) for m in DEMO_TELL_RE.finditer(text)]
+
+
 def query_log_count() -> int:
     return int(psql(VERIFY_DB, "SELECT count(*) FROM query_log").strip() or 0)
 
 
 def feature_ask_demo(page, base, rec, ctx):
     from cee.app.demo.replay import load_fixture
-    fx = {e["id"]: e for e in load_fixture()["questions"]}
+    fixture = load_fixture()
+    fx = {e["id"]: e for e in fixture["questions"]}
+    data = []
+    for e in fixture["questions"]:
+        data += [e["text"], *(e.get("aspects") or [])]
+        data += [c.get(k, "") for c in e.get("cards") or [] for k in ("text", "label", "quote", "passage")]
     rows_before = query_log_count()
     page.goto(base + "?demo=1")
-    wait_for_text(page, [DEMO_CAPTION], "the demo page")
+    wait_for_text(page, [DEMO_EMPTY], "the Ask page")
     toggle = page.locator(".st-key-cee-demo")
-    keywords = page.locator("[data-testid='stSidebar']").get_by_role("textbox", name="Keywords")
-    style = toggle.evaluate("e => ({o: getComputedStyle(e).opacity, y: e.getBoundingClientRect().top})")
-    below = style["y"] > keywords.bounding_box()["y"]
+    vp = page.viewport_size
+
+    def corner() -> dict:
+        return toggle.evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return "
+                               "{o: s.opacity, pos: s.position, x: r.left, bottom: window.innerHeight - r.bottom, "
+                               "visible: r.width > 0 && r.height > 0}; }")
+    c = corner()
     checked = toggle.locator("input[type=checkbox]").is_checked()
-    rec.step("Open the app with ?demo=1", "the Demo toggle is on, muted (opacity < 1) and below the filters",
-             checked and float(style["o"]) < 1 and below,
-             f"checked={checked}, opacity={style['o']}, below the filters={below}")
-    text = demo_pick(page, DEMO_TRAP_Q)
-    rec.step(f"Pick {DEMO_TRAP_Q} in the dropdown", "the question box holds its text",
-             text == fx[DEMO_TRAP_Q]["text"], text[:120])
+    in_corner = c["pos"] == "fixed" and c["x"] <= 24 and 0 <= c["bottom"] <= 24 and c["visible"]
+    rec.step("Open the app with ?demo=1 (sidebar open)",
+             "the Demo toggle is on, muted (opacity < 1), pinned to the window's bottom-left corner",
+             checked and float(c["o"]) < 1 and in_corner,
+             f"checked={checked}, opacity={c['o']}, position={c['pos']}, left={c['x']:.0f}px, "
+             f"bottom gap={c['bottom']:.0f}px, viewport={vp}")
+    page.locator("[data-testid='stSidebar']").hover()
+    page.locator("[data-testid='stSidebarCollapseButton'] button, "
+                 "[data-testid='stSidebar'] [data-testid='stBaseButton-headerNoPadding']").first.click()
+    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
+                           ".getAttribute('aria-expanded') === 'false'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_timeout(600)   # the slide-out animation
+    c2 = corner()
+    rec.step("Collapse the sidebar", "the toggle stays in the same corner, visible",
+             c2["visible"] and c2["x"] <= 24 and 0 <= c2["bottom"] <= 24 and abs(c2["x"] - c["x"]) < 2,
+             f"left={c2['x']:.0f}px, bottom gap={c2['bottom']:.0f}px, visible={c2['visible']}")
+    page.locator("[data-testid='stExpandSidebarButton']").first.click()
+    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
+                           ".getAttribute('aria-expanded') === 'true'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_timeout(600)
+    combo = demo_combo(page)
+    label = combo.get_attribute("aria-label")
+    text_inputs = page.locator("[data-testid='stMain'] [data-testid='stTextInput']").count()
+    combo.click()
+    page.wait_for_function("() => document.querySelectorAll('[role=option]').length > 0",
+                           timeout=RENDER_TIMEOUT_S * 1000)
+    options = [o.inner_text() for o in page.get_by_role("option").all()]
+    first_q = fixture["questions"][0]["text"]
+    rec.step("Click the Question box", "one combo box labelled 'Question' (no other question widget) whose dropdown "
+             "lists the questions, without ids",
+             label == "Question" and text_inputs == 0 and bool(options) and options[0] == first_q
+             and not any(re.match(r"Q\d+\b", o) for o in options),
+             f"label={label!r}, other text inputs={text_inputs}, options shown={len(options)}, first={options[:1]}")
+    page.keyboard.press("Escape")
+    demo_choose(page, fx[DEMO_TRAP_Q]["text"])
     demo_click_ask(page)
     page.wait_for_function("() => document.querySelector('[data-testid=\"stProgress\"]') && "
                            "document.body.innerText.includes('Plan:')", timeout=RENDER_TIMEOUT_S * 1000)
     body = page.locator("body").inner_text()
     bar = page.locator("[data-testid='stProgress']").count()
     answer_now = page.locator(".cee-behavior").count()
-    rec.step("Look while the replay runs", "the progress bar and the plan line, no answer yet",
-             bar > 0 and "Plan:" in body and answer_now == 0 and DEMO_DONE not in body,
+    rec.step(f"Choose {DEMO_TRAP_Q} in the dropdown and click Ask; look while it runs",
+             "the progress bar and the plan line, no answer yet",
+             bar > 0 and "Plan:" in body and answer_now == 0,
              f"bar={bar}, plan={'Plan:' in body}, answer shown={answer_now > 0}")
     page.wait_for_function("() => document.querySelectorAll('.cee-claim').length > 0", timeout=RENDER_TIMEOUT_S * 1000)
     cards = page.locator(".cee-claim").count()
     answer_now = page.locator(".cee-behavior").count()
     body = page.locator("body").inner_text()
-    page.locator(".cee-claim").first.scroll_into_view_if_needed()   # the screenshot shows the first card
+    page.locator(".cee-claim").first.scroll_into_view_if_needed()
     rec.step("Look again as the evidence lands", "'Evidence so far' with at least one card; the answer not yet shown",
              cards > 0 and answer_now == 0 and "Evidence so far" in body,
              f"cards={cards}, answer shown={answer_now > 0}")
     took = demo_wait_done(page, DEMO_TRAP_Q)
-    page.locator(".cee-behavior").first.scroll_into_view_if_needed()   # the screenshot shows the answer
+    page.locator(".cee-behavior").first.scroll_into_view_if_needed()
     links = page.locator(".st-key-cee-demo-answer a[href^='#cee-ev-']")
     hrefs = [links.nth(i).get_attribute("href") for i in range(links.count())]
     missing = sorted({h for h in hrefs if not page.locator(f"[id='{h[1:]}']").count()})
     n_cards = len(fx[DEMO_TRAP_Q]["cards"])
     shown = page.locator("[id^='cee-ev-']").count()
-    rec.step("Wait for the full answer", f"the narrative answer with [n] links to existing cards; {n_cards} evidence "
-             f"cards; Ask to full answer <= {DEMO_MAX_S:g} s",
+    rec.step("Wait for the full answer", f"the answer with [n] links to existing cards; {n_cards} evidence cards; "
+             f"Ask to full answer <= {DEMO_MAX_S:g} s",
              bool(hrefs) and not missing and shown == n_cards and took <= DEMO_MAX_S,
              f"Ask to full answer {took:.2f} s; footnote links={len(hrefs)}, without a card={missing}, cards={shown}")
     link = links.first
@@ -1326,13 +1388,21 @@ def feature_ask_demo(page, base, rec, ctx):
     target = page.evaluate("() => (document.querySelector(':target') || {}).id || null")
     rec.step("Click the first footnote", f"the page jumps to its evidence card ({href})", target == href[1:],
              f"location target={target}")
+    page.evaluate("() => window.scrollTo(0, 0)")
+    found = demo_tells(page, data)
+    trace = page.locator("[data-testid='stExpander'] summary").first.inner_text() if \
+        page.locator("[data-testid='stExpander'] summary").count() else ""
+    rec.step("Read the whole page (full-page screenshot)",
+             "no word 'demo', 'prepared' or 'replay' outside the toggle label; the trace and footer use live wording",
+             not found and "How this answer was built" in trace,
+             f"tell words={found}; trace label={trace.split(chr(10))[-1][:80]!r}")
     page.locator(".st-key-cee-demo-answer").first.scroll_into_view_if_needed()
     body = page.locator("body").inner_text()
     rec.step(f"Read the {DEMO_TRAP_Q} trap answer (Merrill only)",
              "the caveat 'GWIM is not Merrill' is shown and the answer opens on Merrill",
              "GWIM is not Merrill" in body and fx[DEMO_TRAP_Q]["answer_md"].startswith("Merrill"),
              next((ln for ln in body.splitlines() if "GWIM is not Merrill" in ln), "")[:160])
-    demo_pick(page, DEMO_DECLINE_Q)
+    demo_choose(page, DEMO_TYPED_Q, typed=True)
     demo_click_ask(page)
     took = demo_wait_done(page, DEMO_DECLINE_Q)
     heads = page.locator(".cee-behavior h2")
@@ -1340,23 +1410,25 @@ def feature_ask_demo(page, base, rec, ctx):
     paras = page.locator(".st-key-cee-demo-answer p")
     first = paras.first.inner_text() if paras.count() else ""
     page.locator(".cee-behavior").first.scroll_into_view_if_needed()
-    rec.step(f"Ask {DEMO_DECLINE_Q} (Merrill's standalone profitability)",
-             "'Not in the corpus': the answer opens by saying the standalone figure is not reported",
+    rec.step(f"Type '{DEMO_TYPED_Q}' (not a listed question), keep it as typed and click Ask",
+             f"matched to {DEMO_DECLINE_Q}: 'Not in the corpus', the answer opens by saying the standalone figure is "
+             f"not reported; <= {DEMO_MAX_S:g} s",
              heading == "Not in the corpus" and " not " in first and took <= DEMO_MAX_S,
              f"heading={heading!r}; {took:.2f} s; first sentence: {first[:160]}")
-    box = page.get_by_role("textbox", name="Question")
-    box.fill(DEMO_NO_MATCH_Q)
-    box.press("Enter")
-    wait_idle(page)
+    demo_choose(page, DEMO_NO_MATCH_Q, typed=True)
     page.get_by_role("button", name="Ask").click()
-    wait_for_text(page, ["prepared question set only"], "the no-match message")
-    rec.step("Ask a question that is not prepared", "the 'prepared question set only' message, no answer",
-             page.locator(".cee-behavior").count() == 0, "message shown")
+    wait_for_text(page, ["No stored document matches this question"], "the no-evidence result")
+    heads = page.locator(".cee-behavior h2")
+    heading = heads.first.inner_text() if heads.count() else ""
+    found = demo_tells(page, data)
+    rec.step("Ask a question that matches none", "the live 'No evidence' result and no demo wording",
+             heading == "No evidence" and not found, f"heading={heading!r}; tell words={found}")
     page.locator(".st-key-cee-demo").get_by_text("Demo", exact=True).click()
-    wait_for_text(page, ["No question yet"], "the live Ask page")
-    live = page.locator(".st-key-demo_pick").count() == 0
-    rec.step("Switch the Demo toggle off", "the live Ask page (no prepared-question dropdown)", live,
-             f"dropdown gone={live}")
+    wait_for_text(page, [DEMO_EMPTY], "the live Ask page")
+    page.wait_for_function("() => !document.querySelector('.st-key-demo_question')", timeout=RENDER_TIMEOUT_S * 1000)
+    live = page.locator("[data-testid='stMain']").get_by_role("textbox", name="Question").count() == 1
+    rec.step("Switch the Demo toggle off", "the live Ask page: the plain Question text box, no combo box", live,
+             f"plain text box={live}")
     rows_after = query_log_count()
     rec.step("Count query_log rows", "no new row: demo mode never ran the answer flow",
              rows_after == rows_before, f"before={rows_before}, after={rows_after}")
