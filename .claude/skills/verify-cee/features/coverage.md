@@ -8,7 +8,8 @@ combinations stand out.
 
 - `cov-table`: every firm in `config/entities.yaml` (in config order) x document types.
 - `cov-cell`: each cell says COVERED, THIN or EMPTY with a count and earliest/latest date.
-- `cov-note`: a note says themes are not shown yet.
+- `cov-note`: a note says research reports (tier 5) are not counted here; no internal issue number.
+- `cov-hide-empty`: a document type with nothing stored for any firm has no column; the note names it.
 
 ## How to get to it (user POV)
 
@@ -18,13 +19,15 @@ combinations stand out.
 
 Preconditions: baseline.
 
-- **Open.** Go to `<app>/coverage`. Wait for "are not shown yet". Page text has EDJ and 10-K.
+- **Open.** Go to `<app>/coverage`. Wait for "are not counted here". Page text has EDJ and 10-K.
 - **Read-back.** Count and min/max `published_at` (source-dated documents only; undated pages,
   `date_basis = retrieved`, are counted but not dated) of EDJ 10-K in `cee_verify` equal the cell
   text (`COVERED 1 doc <date>` for one annual 10-K; the state follows `cell_state(n, expected_cadence)`;
   the cell is one line of state, one of count, then dates).
 - **Empty.** If the registry expects an EDJ type with no document, `EMPTY 0 docs` is shown.
-- **Note.** Page text contains "Themes (tier 5 research) are not shown yet".
+- **Note.** Page text contains "Research reports (tier 5) are not counted here" and no "#81".
+- **Hidden types.** Types in `source_registry` with no document for any firm (today 8-K, DEF 14A) have no
+  column header; the note starts "Not shown: ...".
 
 ## Gotchas
 

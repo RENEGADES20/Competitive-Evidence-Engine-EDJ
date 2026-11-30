@@ -319,7 +319,9 @@ def test_toggle_off_is_the_live_page(monkeypatch):
         ask_page.render()
     at = AppTest.from_function(live).run()
     assert not at.exception
-    assert not at.selectbox and at.text_input[0].label == "Question"
+    box = at.selectbox(key="live_question")   # live: the same typeable combo box, listing the bank questions
+    assert box.label == "Question" and box.proto.accept_new_options and len(box.options) == 30
+    assert "Question" not in [t.label for t in at.text_input]
     assert "No question yet" in _md(at)
 
 

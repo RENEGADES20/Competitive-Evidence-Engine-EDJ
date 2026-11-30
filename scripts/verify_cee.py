@@ -321,12 +321,27 @@ def wait_for_text(page, texts: list[str], what: str) -> None:
     wait_idle(page)
 
 
+def fill_question(page, question: str) -> None:
+    """The live Question box is a combo box (the bank questions, or typed text): type, press Enter to commit."""
+    box = page.locator(".st-key-live_question input")
+    box.wait_for(timeout=RENDER_TIMEOUT_S * 1000)
+    box.click()
+    page.keyboard.insert_text(question)   # like typing (Escape would clear the box)
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    wait_idle(page)
+    if page.locator("[role=option]").count():   # a list still open would cover the Ask button
+        page.mouse.click(5, page.viewport_size["height"] // 2)
+        page.wait_for_function("() => !document.querySelector('[role=option]')", timeout=RENDER_TIMEOUT_S * 1000)
+    value = box.input_value()
+    if value.strip() != question.strip():
+        raise RenderTimeout(f"the Question box holds {value!r}, not the typed question")
+
+
 def ask(page, base: str, question: str) -> None:
     page.goto(base)
     wait_idle(page)
-    box = page.get_by_role("textbox", name="Question")
-    box.wait_for(timeout=RENDER_TIMEOUT_S * 1000)
-    box.fill(question)
+    fill_question(page, question)
     page.get_by_role("button", name="Ask").click()
     # Every behavior (answer, boundary, gap, refuse) ends with the meta line "... | LLM called: ...".
     wait_for_text(page, ["LLM called:"], "the answer")
@@ -501,7 +516,7 @@ def feature_ask_layout(page, base, rec, ctx):
             check_footnote_click(rec, page)
         before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_log"))
         nav_to(page, "Coverage")
-        wait_for_text(page, ["are not shown yet"], "the Coverage page")
+        wait_for_text(page, ["are not counted here"], "the Coverage page")
         nav_to(page, "Ask")
         wait_for_text(page, ["LLM called:"], "the Ask page after the round trip")
         again = check_layout(rec, page, f"{qid}: Coverage -> Ask round trip", want_list)
@@ -514,6 +529,17 @@ def feature_ask_layout(page, base, rec, ctx):
 
 
 def feature_ask_answer(page, base, rec, ctx):
+    page.goto(base)
+    wait_idle(page)
+    box = page.locator(".st-key-live_question input")
+    box.wait_for(timeout=RENDER_TIMEOUT_S * 1000)
+    box.click()
+    page.wait_for_selector("[role=option]", timeout=RENDER_TIMEOUT_S * 1000)
+    opts = page.get_by_role("option").all_inner_texts()   # a virtual list: only the visible rows are in the page
+    page.mouse.click(5, page.viewport_size["height"] // 2)
+    first = question_text("Q1")
+    rec.step("Open the Question dropdown (live)", "bank questions listed, Q1 first (all 30: tests/test_demo_mode.py)",
+             bool(opts) and opts[0] == first, f"{len(opts)} rows visible; first={opts[:1]}")
     before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_log"))
     ask(page, base, ANSWERABLE_Q)
     body = page.locator("body").inner_text()
@@ -576,7 +602,7 @@ def open_trace(page) -> list[str]:
 def feature_ask_progress(page, base, rec, ctx):
     page.goto(base)
     wait_idle(page)
-    page.get_by_role("textbox", name="Question").fill(ANSWERABLE_Q)
+    fill_question(page, ANSWERABLE_Q)
     page.get_by_role("button", name="Ask").click()
     # #272 progressive page: the plan first (the mock map waits MOCK_DELAY_S, so the evidence is not there
     # yet), then the map call's cited evidence (the mock reduce waits too, so the answer is not there yet).
@@ -884,7 +910,7 @@ def feature_download_document(page, base, rec, ctx):
 
 def feature_coverage(page, base, rec, ctx):
     page.goto(base + "coverage")
-    wait_for_text(page, ["are not shown yet"], "the Coverage page")
+    wait_for_text(page, ["are not counted here"], "the Coverage page")
     body = " ".join(page.locator("body").inner_text().split())
     rec.step("Open the Coverage page", "a table with firms and document types",
              "EDJ" in body and "10-K" in body,
@@ -905,8 +931,17 @@ def feature_coverage(page, base, rec, ctx):
                             "(SELECT 1 FROM documents d WHERE d.entity_id = r.entity_id AND d.doc_type = r.doc_type)")
     rec.step("Empty combinations are marked", "an EMPTY cell for each registry type with no document",
              int(empty) == 0 or "EMPTY 0 docs" in body, f"{empty} EDJ types empty in the database")
-    rec.step("Themes note", "says themes are not shown yet", "Themes (tier 5 research) are not shown yet" in body,
-             "note present" if "are not shown yet" in body else "note missing")
+    rec.step("Research note", "says research reports are not counted; no internal issue number",
+             "Research reports (tier 5) are not counted here" in body and "#81" not in body,
+             "note present" if "are not counted here" in body else "note missing")
+    nobody = psql(VERIFY_DB, "SELECT string_agg(DISTINCT r.doc_type, ',' ORDER BY r.doc_type) FROM source_registry r "
+                             "WHERE NOT EXISTS (SELECT 1 FROM documents d WHERE d.doc_type = r.doc_type "
+                             "AND d.entity_id IS NOT NULL)")
+    gone = [t for t in (nobody or "").split(",") if t]
+    heads = page.locator("table.cee-grid thead th").all_inner_texts()
+    ok = all(t not in [h.strip() for h in heads] for t in gone) and (not gone or "Not shown: " in body)
+    rec.step("Types with nothing stored for any firm", "no column for them; the note names them", ok,
+             f"types with no document: {gone}; columns: {[h.strip() for h in heads if h.strip()]}")
 
 
 FILTER_Q = "What do the firms say about advisor recruiting?"
@@ -922,10 +957,14 @@ def feature_filters(page, base, rec, ctx):
     text = " ".join(side.inner_text().split())
     radios = side.locator("[data-testid='stRadio'] input")
     locked = radios.count() == 2 and all(radios.nth(i).is_disabled() for i in range(2))
-    branch_hint = "exp/hybrid branch" in text
-    ok = "Search mode" in text and "Smart search" in text and (locked or not branch_hint)
-    rec.step("Look at the sidebar's Search mode", "switch shown; locked when it points at exp/hybrid", ok,
-             f"locked={locked}, branch hint={branch_hint}")
+    branch_hint = "On the exp/hybrid branch" in page.content()   # the Smart search "?" tooltip (CSS)
+    marks = page.evaluate("""() => [...document.querySelectorAll(
+        '.st-key-search_mode [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p')]
+        .map(o => getComputedStyle(o, '::after').content)""")
+    ok = ("Search mode" in text and "Smart search" in text and marks == ['"?"', '"?"'] and (locked or not branch_hint)
+          and "Switch to that branch" not in text)
+    rec.step("Look at the sidebar's Search mode", "switch shown, a ? on each option, no long note; locked on main", ok,
+             f"locked={locked}, branch tip={branch_hint}, marks={marks}")
     side.locator("[data-testid='stMultiSelect'] input").click()
     page.get_by_role("option", name=re.compile(rf"^{FILTER_FIRM} ")).click()
     page.keyboard.press("Escape")
@@ -936,8 +975,7 @@ def feature_filters(page, base, rec, ctx):
     side.get_by_role("textbox", name="Keywords").fill(FILTER_KEYWORD)
     side.get_by_role("textbox", name="Keywords").press("Enter")
     wait_idle(page)
-    box = page.get_by_role("textbox", name="Question")
-    box.fill(FILTER_Q)
+    fill_question(page, FILTER_Q)
     page.get_by_role("button", name="Ask").click()
     wait_for_text(page, ["LLM called:"], "the filtered answer")
     body = " ".join(page.locator("body").inner_text().split())
@@ -1157,7 +1195,7 @@ def feature_ask_stop_retry(page, base, rec, ctx):
     before = newest_run_row().get("id") or 0
     page.goto(base)
     wait_idle(page)
-    page.get_by_role("textbox", name="Question").fill(TWO_FIRM_Q)
+    fill_question(page, TWO_FIRM_Q)
     page.get_by_role("button", name="Ask").click()
     # The verify app's mock map waits MOCK_DELAY_S x (k + 1) per call: map.a1.MS lands at ~1.5 s, map.a1.RJF at ~3 s.
     page.wait_for_function("() => document.body.innerText.includes('EVIDENCE - ')", timeout=RENDER_TIMEOUT_S * 1000)
@@ -1222,7 +1260,7 @@ def feature_ask_stop_retry(page, base, rec, ctx):
     try:
         page.goto(base)
         wait_idle(page)
-        page.get_by_role("textbox", name="Question").fill(TWO_FIRM_Q)
+        fill_question(page, TWO_FIRM_Q)
         page.get_by_role("button", name="Ask").click()
         wait_for_text(page, ["The answer could not be built"], "the injected failure")
         body = page.locator("body").inner_text()
@@ -1509,9 +1547,9 @@ def feature_ask_demo(page, base, rec, ctx):
     page.locator(".st-key-cee-demo").get_by_text("Demo", exact=True).click()
     wait_for_text(page, [DEMO_EMPTY], "the live Ask page")
     page.wait_for_function("() => !document.querySelector('.st-key-demo_question')", timeout=RENDER_TIMEOUT_S * 1000)
-    live = page.locator("[data-testid='stMain']").get_by_role("textbox", name="Question").count() == 1
-    rec.step("Switch the Demo toggle off", "the live Ask page: the plain Question text box, no combo box", live,
-             f"plain text box={live}")
+    live = page.locator(".st-key-live_question").count() == 1
+    rec.step("Switch the Demo toggle off", "the live Ask page: the live Question combo box, not the demo one", live,
+             f"live combo box={live}")
     rows_after = query_log_count()
     rec.step("Count query_log rows", "no new row: demo mode never ran the answer flow",
              rows_after == rows_before, f"before={rows_before}, after={rows_after}")

@@ -529,7 +529,8 @@ def test_ask_is_disabled_while_the_stopped_worker_still_runs(page_env):
     at.run()
     ask_button = next(b for b in at.button if b.label == "Ask")
     assert ask_button.disabled and P.ASK_BUSY_TEXT in " ".join(c.value for c in at.caption)
-    at.text_input[0].input("Another question").run()
+    box = at.selectbox(key="live_question")
+    box.set_value(box.options[0]).run()   # a bank question picked from the dropdown
     assert asked == [] and next(b for b in at.button if b.label == "Ask").disabled
     run = at.session_state["ask_run"]
     run.thread = None   # the worker ended
