@@ -99,7 +99,8 @@ Turning vectors on adds embeddings in their own table `chunk_embeddings`. Five s
    bash scripts/restore.sh
    ```
 5. Shortcut: restore `corpus-2026-11-19-vectors.dump` instead (the same snapshot with every
-   vector already computed; shared next to the corpus dump; copy it into `snapshots/`), then skip
+   vector already computed; `cee-corpus-2026-11-19-vectors.zip` on the
+   [corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19); unzip it into `snapshots/`), then skip
    the embedding below:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump

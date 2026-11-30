@@ -194,7 +194,9 @@ The running log is in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Quick start
 
-Full steps and "when it breaks": [docs/RUN.md](docs/RUN.md).
+Full steps and "when it breaks": [docs/RUN.md](docs/RUN.md). The database snapshot to load is on the
+[corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19): `cee-corpus-2026-11-19.zip` (5 MB), or
+`cee-corpus-2026-11-19-vectors.zip` (44 MB) for hybrid search.
 
 Windows (PowerShell)
 
@@ -203,7 +205,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install -e .
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }   # keeps an existing .env; mock works offline
-# download the newest corpus-YYYY-MM-DD.dump from the team Box link into .\snapshots
+# download cee-corpus-2026-11-19.zip from the GitHub release corpus-2026-11-19, unzip the .dump into .\snapshots
 powershell -ExecutionPolicy Bypass -File scripts\restore.ps1
 .\.venv\Scripts\python.exe -m cee.smoke   # expect PASS
 .\.venv\Scripts\python.exe -m streamlit run src\cee\app\streamlit_app.py
@@ -215,7 +217,7 @@ python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pip install -e .
 [ -f .env ] || cp .env.example .env   # keeps an existing .env; mock works offline
-# download the newest corpus-YYYY-MM-DD.dump from the team Box link into ./snapshots
+# download cee-corpus-2026-11-19.zip from the GitHub release corpus-2026-11-19, unzip the .dump into ./snapshots
 bash scripts/restore.sh
 .venv/bin/python -m cee.smoke   # expect PASS
 .venv/bin/python -m streamlit run src/cee/app/streamlit_app.py
@@ -260,8 +262,8 @@ Everything else (the answer flow, filters, citations, demo mode) is the same.
    the default pick (leave `fts` to start on Exact match).
 3. Load the vectors (with `CEE_VECTORS=on` already saved in `.env`: the restore script adds the
    vector table only then). Either restore the snapshot that already holds them,
-   `corpus-2026-11-19-vectors.dump` (shared in the same place as the corpus dump; copy it into
-   `snapshots/` first; a few minutes):
+   `corpus-2026-11-19-vectors.dump` (in `cee-corpus-2026-11-19-vectors.zip` on the
+   [corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19); unzip it into `snapshots/` first; a few minutes):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump
    ```

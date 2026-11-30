@@ -181,6 +181,8 @@ prefix, e.g. `c1/...`). Only merged work appears here, and PRs never conflict on
 | 2026-11-25 | #299 demo mode: Ask-page toggle replays prepared Opus answers for Q1-Q30 in about 4 s with 0 calls (35 build-time calls, $2.31); verify-cee ask-demo PASS (#300) | Answers run 330-440 words (target about 150-300); Q18 generalises from one card | Optional: a shorter-answer re-run of all 30 (about 30 calls, about $2) if the demo needs tighter answers |
 | 2026-11-30 | #301 demo mode shows no tell but the bottom-left toggle: one combo Question box (Enter runs typed text), live footer and feedback form (stores nothing), answers 151-250 words (69 Opus calls, $4.38) (#302) | none | Q7, Q14, Q17 keep accepted minor spot-check findings |
 | 2026-11-30 | #303: no provider or model names on the Ask page (trace, plan, footer; live and demo), demo combo box shows no "Add:" row and Enter works after a pick (#304) | none | - |
+| 2026-11-30 | #258: research passages carry their publisher from the manifest (CFP Board, not CFPB) in the map and reduce inputs; 30 real calls, Q20 map items now say CFP Board (#258) (#305) | none | - |
+| 2026-11-30 | Ask sidebar on main shows the Search mode switch locked on Exact match, pointing to exp/hybrid; README (W12 status, Mac quick start, Hybrid search section) and RUN.md updated; verify-cee filters/ask-layout/ask-demo PASS, 0 real calls (#306) | none | main -> exp/hybrid sync: Smart search uses hybrid-norerank |
 
 ## Weekly score (from W6)
 
