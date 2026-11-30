@@ -89,7 +89,8 @@ the page is identical to live mode (#301): no visible text says "demo", "prepare
 - **Question.** The live "Question" text box becomes one combo box with the same label, place and placeholder
   (`st.selectbox(accept_new_options=True)`): typeable, with a dropdown of the 30 questions. A listed question fills
   the box and Ask runs it. Streamlit's "Add: <typed text>" row is hidden by CSS (#303; the list shows only matching
-  questions, or nothing). Typed text committed with Enter runs at once (no Ask click needed); it is matched to the
+  questions, or nothing); a small script in a hidden container clears Streamlit's flag that ignored the first Enter
+  after a mouse pick. Typed text committed with Enter runs at once (no Ask click needed); it is matched to the
   closest question (id such as `Q4`, exact text, or close wording: `difflib` ratio or content-word overlap of at least
   0.6). Text with no close match gets live's no-evidence result ("No evidence" and the box "No stored document matches
   this question and no covered firm is named."). Escape or Tab without Enter discards typed text (Streamlit's combo
