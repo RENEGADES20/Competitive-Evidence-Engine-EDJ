@@ -48,7 +48,7 @@ def test_stages_in_order_with_facts_from_their_output(monkeypatch):
     assert d["search"] == "Searching 1 sub-question: 3 passages from 2 documents"
     assert d["extract"] == "Map step off (MAP=off): no extraction calls; legacy single answer call"
     assert d["research"] == "Re-search: map step off (MAP=off)"
-    assert d["synthesize"] == "Writing the answer (mock, one legacy call): 2 claims"
+    assert d["synthesize"] == "Writing the answer (one legacy call): 2 claims"
     assert d["check"] == "Checking citations: 2 citations matched, 1 claim flagged"
     assert d["caveats"] == "Adding caveats and gaps: 0 caveats, 0 gaps"
     assert calls == ["mock"]                                                # exactly one model call
@@ -123,7 +123,7 @@ def test_plan_stage_and_at_most_two_calls(monkeypatch):
     result = pipeline.ask("q", provider="anthropic", log=False, progress=lambda *e: events.append(e))
     d = done(events)
     assert calls == ["planner", "answer"] and len(calls) <= 2
-    assert d["decompose"] == "Decomposing the question (anthropic, one call): 2 aspects x 2 firms = 2 sub-questions: p1 MS; p2 MER"
+    assert d["decompose"] == "Decomposing the question (one call): 2 aspects x 2 firms = 2 sub-questions: p1 MS; p2 MER"
     assert d["search"].startswith("Searching 2 sub-questions: ") and seen[0] is result.plan
     logged = pipeline.log_filters(result)
     assert logged["llm_calls"] == {"planner": 1, "map": 0, "remap": 0, "answer": 1}   # MAP off (#246)
@@ -138,7 +138,7 @@ def test_fallback_plan_line(monkeypatch):
     q = Query(question="q", entities=["MS", "MER"])
     plan = rules_plan(q)
     plan.source, plan.provider, plan.error, plan.calls = "fallback", "anthropic", "planner output cut at max_tokens", 1
-    assert pipeline.plan_text(plan) == ("Decomposing the question (anthropic, one call): output not usable (planner "
+    assert pipeline.plan_text(plan) == ("Decomposing the question (one call): output not usable (planner "
                                         "output cut at max_tokens), using the rule plan: 1 aspect x 2 firms = 2 sub-questions: a1.MS; a1.MER")
     assert isinstance(plan, Plan)
 
@@ -164,9 +164,9 @@ def test_map_and_reduce_run_by_default_on_the_mock(monkeypatch):
     """#247: MAP on by default: the matrix, then the mock reduce (0 paid calls), no legacy call."""
     result, events, calls = run(monkeypatch, HITS)
     d = done(events)
-    assert d["extract"] == ("Extracting from 1 firm (mock, no model call): 1 cell: 1 fact; behavior by code: answer")
+    assert d["extract"] == ("Extracting from 1 firm (no model call): 1 cell: 1 fact; behavior by code: answer")
     assert d["research"] == "Re-search: every sub-question has evidence; nothing re-searched"
-    assert d["synthesize"] == ("Synthesizing the answer from the evidence matrix (mock, one call): 1 claim")
+    assert d["synthesize"] == ("Synthesizing the answer from the evidence matrix (one call): 1 claim")
     assert list(d) == list(pipeline.STAGES[:-1])   # #248: extract is reported done twice (round 1, final)
     assert calls == []                                       # the legacy generate() is not called
     logged = pipeline.log_filters(result)
@@ -229,8 +229,8 @@ def test_research_stage_runs_between_extract_and_synthesize(monkeypatch):
     assert events[i + 1] == ("research", "running", "Re-searching sub-questions with no evidence")
     d = done(events)
     assert d["research"] == ("Re-searching sub-questions with no evidence: 1 re-searched, 1 with new passages, "
-                             "1 re-extraction (mock, no model call)")
-    assert d["extract"].startswith("Extracting from 1 firm (mock, no model call): 1 cell")
+                             "1 re-extraction (no model call)")
+    assert d["extract"].startswith("Extracting from 1 firm (no model call): 1 cell")
     assert seen == ["research started"]
 
 
@@ -310,3 +310,22 @@ def test_evidence_lines_only_cite_checked_retrieved_chunks():
     nf = Cell("a2.MER", "MER", "a2", "named", "not_found")
     lines = pipeline.evidence_lines(spec, [fact, nf])
     assert [(x["text"], x["chunk_ids"]) for x in lines] == [("cited", [h.chunk_id])]
+
+
+def test_trace_lines_name_no_provider_or_model():
+    """#303: the trace is display only, so it names no provider or model, whatever the provider (logs keep it)."""
+    from cee.app.demo.replay import model_ids, provider_words
+    from cee.retrieve.planner import rules_plan
+    from types import SimpleNamespace
+
+    plan = rules_plan(Query(question="q", entities=["MS", "MER"]))
+    plan.source, plan.provider, plan.model, plan.calls = "model", "deepseek", "deepseek-v4-pro", 1
+    calls = [{"round": 1}, {"round": 1}, {"round": 2}]
+    matrix = SimpleNamespace(calls=calls, rows=["a1"], cells=[], behavior="answer", research=[{"hits": [1]}],
+                             counts=lambda: {"labels": {"fact": 1}})
+    for provider in ("deepseek", "anthropic", "openai", "mock"):
+        plan.provider = provider
+        lines = [pipeline.plan_text(plan), pipeline.map_text(matrix, provider), *pipeline.research_text(matrix, provider)]
+        assert not provider_words(" | ".join(lines), ids=model_ids()), lines
+    assert pipeline.plan_text(plan).startswith("Decomposing the question (one call): ")
+    assert "(2 calls in parallel)" in pipeline.map_text(matrix, "deepseek")

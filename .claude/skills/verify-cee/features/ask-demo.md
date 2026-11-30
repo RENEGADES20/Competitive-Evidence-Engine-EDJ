@@ -27,8 +27,11 @@ with no close match gets live's "No evidence" result. No visible text says demo,
   built".
 - `demo-trap`: Q4 (trap) keeps to Merrill and shows the "GWIM is not Merrill" caveat; Q30 is "Not in the corpus"
   and opens by saying Merrill's standalone profitability is not reported.
-- `demo-typed`: typed text that is not a listed question ("Merrill standalone profitability"), kept as typed, is
+- `demo-typed`: typed text that is not a listed question ("Merrill standalone profitability") shows no "Add:" text
+  (#303: Streamlit's new-option row is hidden by CSS; only matching questions are listed); Enter runs it and it is
   matched (to Q30).
+- `demo-no-provider` (#303): no provider or model name (deepseek, anthropic, openai, claude, mock, a model id,
+  "model:") in the page text or the trace lines; the footer has no model field.
 - `demo-no-match`: an unrelated question gets live's "No evidence" result and no demo wording.
 - `demo-off`: toggling Demo off gives the live Ask page (the plain Question text box); the live flow itself is
   covered by `ask-progress`.
@@ -54,12 +57,17 @@ Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committe
   `.cee-claim` card shows: "Evidence so far" and still no answer heading (screenshot: evidence before the answer).
 - Wait for `.st-key-cee-answer-meta-Q4`: the seconds since the click are 5 or less; every footnote link has its card;
   the card count matches the fixture (screenshot of the answer). Click the first footnote: `:target` is that card.
-- Scroll to the top and scan the page text (screenshot: the full page, no demo wording).
+- Scroll to the top and scan the page text (screenshot: the full page, no demo wording and no provider or model
+  name; #303).
 - Q4's page shows the caveat "GWIM is not Merrill".
-- Type "Merrill standalone profitability", choose "Add: ..." (keep it as typed): it runs at once and is matched to
-  Q30: heading "Not in the corpus", the first paragraph says the figure is not reported, 5 s or less (screenshot:
-  typed input matched).
-- Type "What is the weather in Paris tomorrow?", choose "Add: ...": the "No evidence" heading and no demo wording.
+- Open the trace: no line names a provider or model; the footer reads `Query #N | firms | filters | N passages
+  found | LLM called: True` (no model field).
+- Type "Merrill standalone profitability": the box shows the typed text, the list shows only "What is Merrill's
+  standalone profitability?" and no visible text says "Add:" (screenshot before Enter). Press Enter: it runs at once
+  and is matched to Q30: heading "Not in the corpus", the first paragraph says the figure is not reported, 5 s or
+  less (screenshot: typed input matched).
+- Type "What is the weather in Paris tomorrow?": no list and no "Add:" text (screenshot); Enter: the "No evidence"
+  heading, no demo wording and no provider name.
 - Click the toggle off: "No question yet" and the plain Question text box (the live page).
 - `query_log` row count in `cee_verify` is unchanged since the start.
 
@@ -68,8 +76,9 @@ Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committe
 - The verify app runs the mock provider; demo mode never calls it either way.
 - The replay draws with short sleeps (about 3.6 s in all), so the driver catches the progress and the evidence
   mid-run without any MOCK_DELAY_S; poll with `wait_for_function`, never a fixed sleep.
-- After choosing "Add: ..." the combo box's list stays open; Escape would clear the typed text, so the driver clicks
-  empty space to close it. A presenter types and presses Enter.
+- The "Add:" row is still in the DOM (hidden with `display:none`), so `body.innerText` and the screenshot do not
+  show it; the driver checks visibility, not presence. Escape would clear the typed text; a presenter types and
+  presses Enter.
 - Citation chips on the cards open the stored passage in a new tab (`?chunk=`); `open-citation` covers that page.
 - The answers were written once, offline, by Claude Opus (`scripts/build_demo_fixture.py`, raw outputs in
   `.eval-runs/demo-fixture/`); this recipe checks the replay, not the answers' quality.

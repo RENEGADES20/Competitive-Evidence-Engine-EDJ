@@ -10,6 +10,13 @@ def page():
     ask_with_trace("What is Merrill's standalone profitability?")
 
 
+def page_and_footer():
+    """#303: the live run, then the answer's footer and feedback form, as the Ask page draws them."""
+    from cee.app.views.ask_page import answer_footer, ask_with_trace
+    r = ask_with_trace("What is Merrill's standalone profitability?")
+    answer_footer(r, {})
+
+
 def trace_text(at) -> str:
     return " ".join(m.value for m in at.markdown if "cee-trace" in m.value)
 
@@ -51,3 +58,20 @@ def test_plan_and_evidence_show_before_the_answer_trace(monkeypatch):
     plan_i = next(i for i, t in enumerate(texts) if t.startswith("**Plan:**"))
     ev_i = next(i for i, t in enumerate(texts) if "EVIDENCE - Merrill" in t)
     assert plan_i < ev_i and "BAC-10K-2025#244" in texts[ev_i]
+
+
+def test_live_page_names_no_provider_or_model(monkeypatch):
+    """#303: after a live mock Ask (trace, plan, evidence, answer, footer) the page text has no provider or model
+    name and no "model:" footer field. The retrieved passages are data and are left out of the scan."""
+    from cee.app.demo.replay import model_ids, provider_words
+    from tests.test_ask_progress import HITS
+    from tests.test_demo_mode import page_text
+    monkeypatch.setattr(pipeline, "resolve", lambda q: Query(question=q, entities=["MER"]))
+    monkeypatch.setattr(pipeline, "search_subquestions", lambda q, plan, **kw: HITS)
+    monkeypatch.setattr(pipeline, "_log", lambda r, p: 1)
+    at = AppTest.from_function(page_and_footer).run()
+    assert not at.exception and not at.error
+    text = page_text(at)
+    assert "LLM called" in text and "How this answer was built" in text
+    data = [h.text for h in HITS] + [h.title for h in HITS if getattr(h, "title", None)]
+    assert provider_words(text, data, model_ids()) == [], provider_words(text, data, model_ids())

@@ -164,7 +164,7 @@ REVIEW_NOTES = {   # .eval-runs/demo-fixture/review/301-sonnet-spot-check.md
     "Q25": "Card 1 says 'certain revenue-producing employees in the Wealth Management and Investment Management' "
            "segments: keep 'certain' and that scope.",
 }
-PIPELINE_PROVIDER = "deepseek"   # the W12 run's planner/map/reduce provider; the trace names it as live does (#301)
+PIPELINE_PROVIDER = "deepseek"   # the W12 run's planner/map/reduce provider: fixture data only, never shown (#303)
 
 # ---------- inputs ----------
 
@@ -271,7 +271,8 @@ def plan_text(q: dict) -> str:
     aspects = plan.get("aspects") or []
     subs = plan.get("subquestions") or []
     firms = sorted({s.get("entity") for s in subs if s.get("entity")})
-    head = (f"Decomposing the question ({plan.get('provider') or 'rules'}, one call): {len(aspects)} aspect"
+    who = "rules, no model call" if (plan.get("provider") or "rules") == "rules" else "one call"   # #303: no provider
+    head = (f"Decomposing the question ({who}): {len(aspects)} aspect"
             f"{'' if len(aspects) == 1 else 's'} x {len(firms)} firm{'' if len(firms) == 1 else 's'} = "
             f"{len(subs)} sub-question{'' if len(subs) == 1 else 's'}")
     return head + ": " + "; ".join(f"{a['id']} {a['text']}" for a in aspects)
@@ -302,7 +303,7 @@ def stages(q: dict, lat: dict | None, n_cards: int, n_caveats: int, n_gaps: int)
         "research": (f"Re-search: {research} cell{'' if research == 1 else 's'} re-searched" if research
                      else "Re-search: every sub-question has evidence; nothing re-searched"),
         # #301: the live trace's wording (cee.ask: REDUCE_RUNNING, "Checking citations", "Saving the query")
-        "synthesize": f"{REDUCE_RUNNING} ({PIPELINE_PROVIDER}, one call)",
+        "synthesize": f"{REDUCE_RUNNING} (one call)",   # #303: live's wording names no provider
         "check": "Checking citations",   # completed with the counts once the answer is written (check_text)
         "caveats": f"Adding caveats and gaps: {n_caveats} caveat{'' if n_caveats == 1 else 's'}, "
                    f"{n_gaps} gap{'' if n_gaps == 1 else 's'}",
@@ -330,7 +331,8 @@ def check_text(entry: dict) -> str:
 
 def entry_problems(entry: dict) -> list[str]:
     """Why an entry may not go into the fixture: a bad citation, a number not in the cards, an answer over
-    R.MAX_WORDS words (#301), or a demo / prepared / replay word in what the page shows (#301)."""
+    R.MAX_WORDS words (#301), a demo / prepared / replay word (#301) or a provider or model name (#303) in what the
+    page shows."""
     out = []
     bad, nums = R.bad_citations(entry), R.unmatched_numbers(entry)
     words = R.word_count(entry.get("answer_md", ""))
@@ -345,6 +347,9 @@ def entry_problems(entry: dict) -> list[str]:
     found = R.fixture_tells(entry) + R.tells(entry.get("answer_md", ""), [entry.get("text", "")])
     if found:
         out.append(f"tell words {found}")
+    names = R.fixture_provider_words(entry)   # #303: no provider or model name in shown text
+    if names:
+        out.append(f"provider or model names {names}")
     total = sum(s["seconds"] for s in entry.get("stages") or [])
     if total > R.MAX_REPLAY_S:
         out.append(f"stages {total:.2f} s")

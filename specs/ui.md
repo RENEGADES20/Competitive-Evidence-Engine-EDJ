@@ -26,15 +26,18 @@ Page "Ask"
           caveats box (always visible if present), gaps box with suggested sources (code flags
           such as part_gap / uncited_cell as chips, #215), coverage note
   feedback: thumbs up/down + comment -> query_feedback
+  no provider or model name anywhere on the page (#303), live or demo: trace and plan lines say "(one call)" /
+          "(N calls in parallel)" / "(no model call)", and the footer has no model field; query_log, logs and eval
+          outputs keep the provider
   while answering (after "Ask" is clicked, before the answer shows):
           a progress bar plus a live step trace saying what the system is doing now, e.g.
             Reading the question: firms MS, EDJ; mode compare; window last 4 quarters
-            Planning the search (anthropic, one call): 2 aspects x 2 firms = 4 sub-questions: a1.MS; a2.MS; a1.EDJ; a2.EDJ
+            Planning the search (one call): 2 aspects x 2 firms = 4 sub-questions: a1.MS; a2.MS; a1.EDJ; a2.EDJ
             Searching the corpus: 14 passages from 6 documents in 4 sub-questions
-            Extracting per firm (deepseek, 2 calls in parallel, 1 re-searched, 1 re-extraction):
+            Extracting per firm (2 calls in parallel, 1 re-searched, 1 re-extraction):
               4 cells: 3 fact, 1 not found; behavior by code: answer   (#246; on by default since #247)
               | with MAP=off: Map step off (MAP=off): no extraction calls; legacy single answer call
-            Asking the model to write the answer from the evidence matrix (deepseek, one call)
+            Asking the model to write the answer from the evidence matrix (one call)
               | or: No model call: the answer is built by code (refuse | incomplete | answer_with_boundary)
               | or: No passages found: no model call
             Checking citations: 9 matched, 1 flagged
@@ -85,18 +88,19 @@ the page is identical to live mode (#301): no visible text says "demo", "prepare
   and `LLM_PROVIDER=mock`; prefer them, the address shows `?demo=1`). Filters stay visible and are silently ignored.
 - **Question.** The live "Question" text box becomes one combo box with the same label, place and placeholder
   (`st.selectbox(accept_new_options=True)`): typeable, with a dropdown of the 30 questions. A listed question fills
-  the box and Ask runs it. Typed text committed with Enter runs at once (no Ask click needed); it is matched to the
+  the box and Ask runs it. Streamlit's "Add: <typed text>" row is hidden by CSS (#303; the list shows only matching
+  questions, or nothing). Typed text committed with Enter runs at once (no Ask click needed); it is matched to the
   closest question (id such as `Q4`, exact text, or close wording: `difflib` ratio or content-word overlap of at least
   0.6). Text with no close match gets live's no-evidence result ("No evidence" and the box "No stored document matches
   this question and no covered firm is named."). Escape or Tab without Enter discards typed text (Streamlit's combo
   box).
 - **Replay.** Ask draws the live layout in the live order with live wording: progress bar and step trace through
-  `STAGES` ("Synthesizing the answer from the evidence matrix (deepseek, one call)", "Saving the query: query #N"),
+  `STAGES` ("Synthesizing the answer from the evidence matrix (one call)", "Saving the query: query #N"),
   the plan line, the evidence cards one by one, then the answer above the evidence: a heading for the expected
   behavior, a narrative markdown answer (direct answer, then Comparison / Trend as the evidence allows, then Caveats
   and gaps) whose `[n]` footnotes jump to evidence card n, then the code's caveat and gap boxes. Each card's chip
   opens the stored passage (`?chunk=`). The whole replay takes 5 s or less. The footer has live's fields (`Query #N |
-  firms | filters | passages found | model: deepseek | LLM called: True`; N is the next `query_log` number, read
+  firms | filters | passages found | LLM called: True`; N is the next `query_log` number, read
   only) and live's feedback form, which answers as live's but stores nothing. A rerun redraws it from
   `st.session_state["last_answer_demo"]`.
 - **Fixture.** `src/cee/app/demo/fixture.json`, built once offline by `scripts/build_demo_fixture.py` from the W12 fts

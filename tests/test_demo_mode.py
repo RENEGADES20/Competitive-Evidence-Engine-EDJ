@@ -50,6 +50,24 @@ def test_no_tell_words_in_the_fixture_text_the_page_shows(entry):
     assert R.tells(entry["answer_md"], [entry["text"]]) == []
 
 
+@pytest.mark.parametrize("entry", FX["questions"], ids=lambda e: e["id"])
+def test_no_provider_or_model_name_in_the_fixture_text_the_page_shows(entry):
+    """#303: no deepseek / anthropic / openai / claude / mock / model id in the trace texts, plan line or log."""
+    assert R.fixture_provider_words(entry) == []
+    assert R.provider_words(entry["plan_text"]) == [] and "(one call)" in entry["plan_text"]
+
+
+def test_provider_scan_finds_names_and_ids():
+    assert R.provider_words("Decomposing the question (deepseek, one call)") == ["deepseek"]
+    assert R.provider_words("x | model: mock | y") == ["model:", "mock"]
+    assert R.provider_words("OpenAI, Anthropic and claude-opus-5-5") == ["OpenAI", "Anthropic", "claude-opus-5-5"]
+    assert R.provider_words("uses deepseek-v4-pro", ids={"deepseek-v4-pro"}) == ["deepseek-v4-pro", "deepseek-v4-pro"]
+    assert R.provider_words("the business model and a modelling note") == []
+    assert R.provider_words("Morgan Stanley works with OpenAI", ["Morgan Stanley works with OpenAI"]) == []
+    assert R.fixture_provider_words({"stages": [{"text": "Synthesizing (deepseek, one call)"}]}) == ["deepseek"]
+    assert {"claude-opus-5-5", "deepseek-v4-pro"} <= R.model_ids(FX)
+
+
 def test_aspect_allowance_is_the_w12_wording_only():
     q21 = next(e for e in FX["questions"] if e["id"] == "Q21")
     assert any(R.TELL_RE.search(a) for a in q21["aspects"])   # the one real case the allowance exists for
@@ -249,8 +267,10 @@ def test_no_tell_words_on_the_page_after_a_replay(demo_app, monkeypatch, qid):
     text = page_text(at)
     assert "How this answer was built" in text and "evidence cards" in text
     assert R.tells(text, data_strings(FX)) == []
+    assert R.provider_words(text, data_strings(FX), R.model_ids(FX)) == []   # #303
     at.run()   # the redraw from session state
     assert R.tells(page_text(at), data_strings(FX)) == []
+    assert R.provider_words(page_text(at), data_strings(FX), R.model_ids(FX)) == []
 
 
 def test_typed_text_is_matched(demo_app, monkeypatch):
@@ -374,14 +394,17 @@ def test_builder_writes_the_fixture_with_one_call_per_question(monkeypatch, tmp_
     assert B.build("anthropic", ["Q6"], "demo-w", 1, out) == 1 and out.read_text(encoding="utf-8") == before
     fx = R.load_fixture(out)
     assert all(B.entry_problems(e) == [] for e in fx["questions"])
+    named = {**fx["questions"][0], "plan_text": "Decomposing the question (deepseek, one call): a1"}   # #303
+    assert any(p.startswith("provider or model names") for p in B.entry_problems(named))
+    assert "(one call)" in fx["questions"][0]["plan_text"] and not R.provider_words(fx["questions"][0]["plan_text"])
     assert next(s for s in fx["questions"][0]["stages"] if s["stage"] == "synthesize")["text"] == \
-        "Synthesizing the answer from the evidence matrix (deepseek, one call)"
+        "Synthesizing the answer from the evidence matrix (one call)"   # #303: no provider
 
 
 # ---------- #301: the footer, the feedback form and Enter on typed text, as live ----------
 
 FOOTER_RE = (r'<div class="cee-meta">Query #\d+ \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| '
-             r'model: deepseek \| LLM called: True</div>')
+             r'LLM called: True</div>')   # #303: no model field
 
 
 def test_footer_and_feedback_form_as_live_and_nothing_saved(demo_app, monkeypatch):

@@ -116,6 +116,11 @@ CSS = f"""
 .cee-trace .m{{display:inline-block;width:1.5rem;font-weight:700}}
 .cee-trace .running .m{{color:{ORANGE}}} .cee-trace .done .m{{color:#3F6212}}
 .st-key-cee-demo{{position:fixed;left:.75rem;bottom:.6rem;z-index:1000001;width:auto !important;opacity:.45}}
+/* #303: hide the combo box's "Add: <typed text>" row (Streamlit 1.64 key __creatable__, always the last 40 px row)
+   and the whole list when it is the only row; Enter still commits the typed text (Streamlit's own key handler) */
+[data-testid="stSelectboxVirtualDropdown"] [role="presentation"]:has(> [data-key="__creatable__"]){{display:none}}
+[data-testid="stSelectboxVirtualDropdown"] [role="listbox"] > [role="presentation"]:has([data-key="__creatable__"]){{margin-bottom:-40px}}
+[data-testid="stSelectboxVirtualDropdown"]:has([data-key="__creatable__"][aria-posinset="1"]){{display:none}}
 .st-key-cee-demo:hover{{opacity:1}} .st-key-cee-demo label p{{font-size:.72rem !important;color:{MUTED} !important}}
 .st-key-cee-demo-answer{{color:{INK};font-size:1.02rem;line-height:1.7;margin:.4rem 0 .9rem}}
 .st-key-cee-demo-answer h3{{font-size:1.02rem;font-weight:700;margin:1rem 0 .3rem;padding:0}}

@@ -14,7 +14,7 @@ from cee.answer.cancel import CancelToken
 from cee.answer.runcache import RunCache
 from cee.answer.validate import WITHHELD_NOTICE, source_label
 from cee.ask import STAGES, Result, ask
-from cee.config import entities_config, settings
+from cee.config import entities_config
 from cee.feedback import HELPFUL, NOT_HELPFUL, save_feedback
 
 BEHAVIOR_TEXT = {
@@ -674,7 +674,7 @@ def answer_body(r: Result, filters: dict, items: list[dict], fade: bool = False)
 def answer_footer(r: Result, filters: dict) -> None:
     a = r.answer
     st.markdown(f'<div class="cee-meta">Query #{r.query_id} | firms: {footer_firms(r.query)} | '
-                f'filters: {escape(filters_text(filters))} | {len(r.hits)} passages found | model: {settings().llm_provider} | LLM called: {a.llm_called}</div>', unsafe_allow_html=True)
+                f'filters: {escape(filters_text(filters))} | {len(r.hits)} passages found | LLM called: {a.llm_called}</div>', unsafe_allow_html=True)
     feedback_form(r.query_id)
 
 

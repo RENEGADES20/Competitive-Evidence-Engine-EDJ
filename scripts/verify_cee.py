@@ -632,8 +632,8 @@ def feature_ask_progress(page, base, rec, ctx):
     rec.step("Open the trace", f"{len(STAGES)} step lines", len(lines) == len(STAGES), " / ".join(lines)[:400])
     map_line = next((l for l in lines if l.startswith("Map step") or l.startswith("Extracting from")), "")
     rec.step("Read the extract line (#246, #248)",
-             "'Extracting from 1 firm (mock, no model call): N cells: ...; behavior by code: answer'",
-             map_line.startswith("Extracting from 1 firm (mock, no model call):")
+             "'Extracting from 1 firm (no model call): N cells: ...; behavior by code: answer'",
+             map_line.startswith("Extracting from 1 firm (no model call):")
              and map_line.endswith("behavior by code: answer"), map_line)
     research = next((l for l in lines if l.startswith("Re-search")), "")
     rec.step("Read the re-search line (#248)", "'Re-search...' (nothing to re-search, or what was re-searched)",
@@ -653,8 +653,14 @@ def feature_ask_progress(page, base, rec, ctx):
     model = next((l for l in lines if l.startswith("Synthesizing the answer")), "")
     check = next((l for l in lines if "Checking citations" in l), "")
     rec.step("Read the synthesize and citation lines",
-             "'Synthesizing the answer from the evidence matrix (mock, one call)' and 'N matched'",
-             "from the evidence matrix (mock, one call)" in model and "matched" in check, f"{model} | {check}")
+             "'Synthesizing the answer from the evidence matrix (one call)' and 'N matched'",
+             "from the evidence matrix (one call)" in model and "matched" in check, f"{model} | {check}")
+    named = page_provider_words(page)   # #303: trace (open), plan line, status, footer; corpus text left out
+    names_in_trace = provider_words(" | ".join(lines))
+    rec.step("Read the whole page and every trace line (#303)",
+             "no provider or model name (deepseek, anthropic, openai, claude, mock, a model id) and no 'model:' field",
+             not named and not names_in_trace and "LLM called:" in page.locator("body").inner_text(),
+             f"page names={named}; trace names={names_in_trace}")
     ask(page, base, NO_EVIDENCE_Q)
     lines = open_trace(page)
     model = next((l for l in lines if l.startswith("No passages found: no model call")), "")
@@ -1235,6 +1241,22 @@ def feature_ask_stop_retry(page, base, rec, ctx):
              f"retry_of={run.get('retry_of')}, reused={run.get('reused')}, made={run.get('made')}")
 
 
+# ---------- #303: no provider or model name on the page ----------
+
+def provider_words(text: str, data=()) -> list[str]:
+    from cee.app.demo.replay import load_fixture, model_ids, provider_words as scan
+    return scan(text, list(data), model_ids(load_fixture()))
+
+
+def page_provider_words(page, data=()) -> list[str]:
+    """#303: provider or model names in the page's visible text. Corpus text is data, not page wording: the evidence
+    cards and the answer's sentences (both quote stored passages, which may name a firm's AI partner) are hidden
+    while the text is read, and any `data` strings are removed."""
+    text = page.evaluate("""() => { const els = [...document.querySelectorAll('.cee-claim, .cee-answer, .cee-passage')];
+        const was = els.map(e => e.style.display); els.forEach(e => e.style.display = 'none');
+        const s = document.body.innerText; els.forEach((e, i) => e.style.display = was[i]); return s; }""")
+    return provider_words(text, data)
+
 # ---------- ask-demo (#299, #301) ----------
 
 DEMO_EMPTY = "No question yet"
@@ -1249,18 +1271,37 @@ def demo_combo(page):
     return box
 
 
-def demo_choose(page, text: str, typed: bool = False, mark: bool = False) -> None:
-    """Type into the combo box and choose the listed question (exact text) or, typed=True, the typed text itself
-    (Streamlit's "Add: <text>" option, a new option). mark=True sets window.__ceeT0 just before the choice is
-    committed (a typed question runs at once, #301)."""
+def demo_type(page, text: str) -> dict:
+    """#303: type into the combo box as a presenter does; what is visible then: the box's value, the listed options
+    shown, and whether any visible text says "Add:" (Streamlit's new-option row, hidden by CSS)."""
     box = demo_combo(page)
     box.click()
     page.keyboard.type(text)
-    option = (page.get_by_role("option", name=re.compile(r"^Add: ")) if typed
-              else page.get_by_role("option", name=text, exact=True))
+    page.wait_for_timeout(400)   # the list filters as you type
+    return page.evaluate("""() => { const shown = [...document.querySelectorAll('[role=option]')].filter(
+        o => o.getBoundingClientRect().height > 0 && getComputedStyle(o).visibility !== 'hidden');
+        return {value: document.querySelector('.st-key-demo_question input').value,
+                shown: shown.map(o => o.innerText), add: document.body.innerText.includes('Add:')}; }""")
+
+
+def demo_enter(page, mark: bool = False) -> None:
+    """#303: press Enter on typed text: Streamlit commits it as a new option and the page runs it at once (#301).
+    mark=True sets window.__ceeT0 just before."""
     if mark:
         page.evaluate("() => { window.__ceeT0 = performance.now(); }")
-    option.first.click()
+    page.keyboard.press("Enter")
+    wait_idle(page)
+    if page.locator("[role=option]").count():   # a list still open would cover the page
+        page.mouse.click(5, page.viewport_size["height"] // 2)   # a click on empty space closes it (Escape clears)
+        page.wait_for_function("() => !document.querySelector('[role=option]')", timeout=RENDER_TIMEOUT_S * 1000)
+
+
+def demo_choose(page, text: str) -> None:
+    """Type into the combo box and choose the listed question (exact text)."""
+    box = demo_combo(page)
+    box.click()
+    page.keyboard.type(text)
+    page.get_by_role("option", name=text, exact=True).first.click()
     wait_idle(page)
     if page.locator("[role=option]").count():   # after a new option the list stays open over the Ask button;
         page.mouse.click(5, page.viewport_size["height"] // 2)   # a click on empty space closes it (Escape clears)
@@ -1393,15 +1434,22 @@ def feature_ask_demo(page, base, rec, ctx):
              f"location target={target}")
     page.evaluate("() => window.scrollTo(0, 0)")
     found = demo_tells(page, data)
+    named = page_provider_words(page, data)   # #303
     trace = page.locator("[data-testid='stExpander'] summary").first.inner_text() if \
         page.locator("[data-testid='stExpander'] summary").count() else ""
     rec.step("Read the whole page (full-page screenshot)",
-             "no word 'demo', 'prepared' or 'replay' outside the toggle label; the trace and footer use live wording",
-             not found and "How this answer was built" in trace,
-             f"tell words={found}; trace label={trace.split(chr(10))[-1][:80]!r}")
+             "no word 'demo', 'prepared' or 'replay' outside the toggle label; no provider or model name "
+             "(deepseek, anthropic, openai, claude, mock, a model id, 'model:'; #303); the trace and footer use live "
+             "wording",
+             not found and not named and "How this answer was built" in trace,
+             f"tell words={found}; provider names={named}; trace label={trace.split(chr(10))[-1][:80]!r}")
+    lines = open_trace(page)
+    names_in_trace = provider_words(" | ".join(lines), data)
+    rec.step("Open the trace (#303)", "every step line, the plan line too, names no provider or model",
+             bool(lines) and not names_in_trace, f"lines={len(lines)}; names={names_in_trace}; " + " / ".join(lines)[:300])
     meta = page.locator(f".st-key-cee-answer-meta-{DEMO_TRAP_Q}").inner_text().strip()
-    shape = re.fullmatch(r"Query #(\d+) \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| model: deepseek \| "
-                         r"LLM called: True", meta)
+    shape = re.fullmatch(r"Query #(\d+) \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| "
+                         r"LLM called: True", meta)   # #303: no model field
     feedback_before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
     sent = ""
     if shape:
@@ -1409,8 +1457,8 @@ def feature_ask_demo(page, base, rec, ctx):
         body = page.locator("body").inner_text()
         sent = f"Feedback saved for query #{shape.group(1)}." if f"Feedback saved for query #{shape.group(1)}." in body             else ""
     feedback_after = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
-    rec.step("Read the footer and send feedback", "live's footer fields (Query #, firms, filters, passages, model: "
-             "deepseek, LLM called) and live's feedback answer; no feedback row written",
+    rec.step("Read the footer and send feedback", "live's footer fields (Query #, firms, filters, passages, LLM "
+             "called; no model field, #303) and live's feedback answer; no feedback row written",
              bool(shape) and bool(sent) and feedback_after == feedback_before,
              f"footer={meta[:140]!r}; message={sent!r}; query_feedback rows {feedback_before} -> {feedback_after}")
     page.locator(".st-key-cee-demo-answer").first.scroll_into_view_if_needed()
@@ -1419,25 +1467,37 @@ def feature_ask_demo(page, base, rec, ctx):
              "the caveat 'GWIM is not Merrill' is shown and the answer opens on Merrill",
              "GWIM is not Merrill" in body and fx[DEMO_TRAP_Q]["answer_md"].startswith("Merrill"),
              next((ln for ln in body.splitlines() if "GWIM is not Merrill" in ln), "")[:160])
-    demo_choose(page, DEMO_TYPED_Q, typed=True, mark=True)   # committing typed text runs Ask at once (#301)
+    seen = demo_type(page, DEMO_TYPED_Q)
+    rec.step(f"Type '{DEMO_TYPED_Q}' in the Question box (screenshot before Enter, #303)",
+             "the typed text in the box; the list shows only matching questions; no 'Add:' text anywhere",
+             seen["value"] == DEMO_TYPED_Q and not seen["add"] and not any(s.startswith("Add:") for s in seen["shown"]),
+             f"value={seen['value']!r}; options shown={seen['shown']}; 'Add:' visible={seen['add']}")
+    demo_enter(page, mark=True)   # Enter on typed text runs Ask at once (#301)
     took = demo_wait_done(page, DEMO_DECLINE_Q)
     heads = page.locator(".cee-behavior h2")
     heading = heads.first.inner_text() if heads.count() else ""
     paras = page.locator(".st-key-cee-demo-answer p")
     first = paras.first.inner_text() if paras.count() else ""
     page.locator(".cee-behavior").first.scroll_into_view_if_needed()
-    rec.step(f"Type '{DEMO_TYPED_Q}' (not a listed question) and keep it as typed (no Ask click)",
+    rec.step(f"Press Enter on '{DEMO_TYPED_Q}' (not a listed question; no Ask click)",
              f"matched to {DEMO_DECLINE_Q}: 'Not in the corpus', the answer opens by saying the standalone figure is "
              f"not reported; <= {DEMO_MAX_S:g} s",
              heading == "Not in the corpus" and " not " in first and took <= DEMO_MAX_S,
              f"heading={heading!r}; {took:.2f} s; first sentence: {first[:160]}")
-    demo_choose(page, DEMO_NO_MATCH_Q, typed=True)
+    seen = demo_type(page, DEMO_NO_MATCH_Q)
+    rec.step(f"Type '{DEMO_NO_MATCH_Q}' (matches no listed question; screenshot before Enter, #303)",
+             "the typed text in the box, no list and no 'Add:' text",
+             seen["value"] == DEMO_NO_MATCH_Q and not seen["add"] and not seen["shown"],
+             f"value={seen['value']!r}; options shown={seen['shown']}; 'Add:' visible={seen['add']}")
+    demo_enter(page)
     wait_for_text(page, ["No stored document matches this question"], "the no-evidence result")
     heads = page.locator(".cee-behavior h2")
     heading = heads.first.inner_text() if heads.count() else ""
     found = demo_tells(page, data)
-    rec.step("Ask a question that matches none", "the live 'No evidence' result and no demo wording",
-             heading == "No evidence" and not found, f"heading={heading!r}; tell words={found}")
+    named = page_provider_words(page, data)
+    rec.step("Press Enter: the question matches none", "the live 'No evidence' result, no demo wording and no "
+             "provider or model name", heading == "No evidence" and not found and not named,
+             f"heading={heading!r}; tell words={found}; provider names={named}")
     page.locator(".st-key-cee-demo").get_by_text("Demo", exact=True).click()
     wait_for_text(page, [DEMO_EMPTY], "the live Ask page")
     page.wait_for_function("() => !document.querySelector('.st-key-demo_question')", timeout=RENDER_TIMEOUT_S * 1000)
