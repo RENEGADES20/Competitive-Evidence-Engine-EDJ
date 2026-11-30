@@ -135,6 +135,35 @@ PROMPT_FIXES["demo-5"] = PROMPT_FIXES["demo-4"] + """\
 - Never say the documents lack something (e.g. "none uses X", "no sample sizes") if any card's evidence or passage
   shows it; describe only what the cards show.
 """
+# demo-6 (#301, TL-approved re-runs of the 11 answers the Sonnet spot-check flagged as minor): the demo-5 rules, plus
+# that question's own review note in the user message (review_note), so each re-run fixes what was found.
+PROMPT_FIXES["demo-6"] = PROMPT_FIXES["demo-5"] + """\
+- Call a document only what its card label or source line calls it (a deck page dated 2026-05-14 is "a 2026-05-14
+  deck", not an investor-day deck unless the card says so).
+"""
+REVIEW_NOTES = {   # .eval-runs/demo-fixture/review/301-sonnet-spot-check.md
+    "Q1": "Card 5 calls only growth led by workplace relationships the cornerstone; the private-to-public continuum is "
+          "a separate statement. Keep them apart.",
+    "Q3": "Card 12 is a deck page dated 2026-05-14; no card says it is an investor day.",
+    "Q7": "The deferred-pay vesting, clawback and cancellation provisions come from card 9 (a 2026 10-Q), not the 2025 "
+          "10-K. Recruiting and retention awards are only in card 8: cite only card 8 for them.",
+    "Q8": "Card 7 is a deck page; it does not say investor day. 'Pairs culture with capabilities' is only in card 8: "
+          "cite card 8 for it.",
+    "Q9": "Card 2 is a GWIM deck page dated 2025-11-05; it does not say investor day.",
+    "Q10": "Card 2 is a GWIM deck page; it does not say investor day.",
+    "Q12": "Card 3's passage shows cost per client account for 2020 and for 2025 (GAAP $332, adjusted $319): do not "
+           "say only the 2020 figure is shown. Card 3 is a deck page; call it that.",
+    "Q13": "No card says the referral model (card 10) or LeadIQ (card 4) supports the channel migration: state each as "
+           "what its card says, with no causal link between them.",
+    "Q14": "No card, caveat or gap says the documents lack a payout percentage for independent contractors or RCS "
+           "economics: do not claim that. Card 6 covers independent contractors only: do not generalise its payout "
+           "logic beyond them.",
+    "Q17": "Do not say the other firms report no outcomes, and do not state 'who claims the most' as a fact about the "
+           "firms: say which firm's statements in these documents are the most numerous or concrete, as a reading of "
+           "the cited documents.",
+    "Q25": "Card 1 says 'certain revenue-producing employees in the Wealth Management and Investment Management' "
+           "segments: keep 'certain' and that scope.",
+}
 PIPELINE_PROVIDER = "deepseek"   # the W12 run's planner/map/reduce provider; the trace names it as live does (#301)
 
 # ---------- inputs ----------
@@ -351,9 +380,13 @@ def user_message(entry: dict, bank_q: dict) -> str:
 
 
 def request(entry: dict, bank_q: dict, prompt: str = "demo-1") -> dict:
+    content = user_message(entry, bank_q)
+    if prompt == "demo-6" and entry["id"] in REVIEW_NOTES:   # the question's own review finding (#301)
+        content = content.replace("\n\nWrite the answer now.", "\n\nA review of an earlier draft found this; avoid it: "
+                                  f"{REVIEW_NOTES[entry['id']]}\n\nWrite the answer now.")
     return {"model": MODEL, "max_tokens": MAX_TOKENS, "system": SYSTEM_PROMPT + PROMPT_FIXES.get(prompt, ""),
             "thinking": {"type": "adaptive"}, "output_config": {"effort": EFFORT},
-            "messages": [{"role": "user", "content": user_message(entry, bank_q)}]}
+            "messages": [{"role": "user", "content": content}]}
 
 
 def request_hash(req: dict) -> str:
