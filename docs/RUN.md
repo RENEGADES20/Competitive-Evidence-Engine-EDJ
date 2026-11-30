@@ -8,8 +8,6 @@ that does the same thing; Mac users never run the `.ps1` files.
 
 ## 1. Install once (teammates and tech lead)
 
-| Tool | Get it | Check |
-|---|---|---|
 | Tool | Windows | Mac | Check |
 |---|---|---|---|
 | Docker Desktop | https://www.docker.com/products/docker-desktop/ (turn on virtualization in BIOS first if it asks; accept WSL 2; restart) | Same link; pick Apple chip or Intel chip | `docker --version` |
@@ -100,7 +98,16 @@ Turning vectors on adds embeddings in their own table `chunk_embeddings`. Five s
    ```bash
    bash scripts/restore.sh
    ```
-5. Embed every chunk that has no vector yet (also applies the optional SQL; continues where it
+5. Shortcut: restore `corpus-2026-11-19-vectors.dump` instead (the same snapshot with every
+   vector already computed; shared next to the corpus dump; copy it into `snapshots/`), then skip
+   the embedding below:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump
+   ```
+   ```bash
+   bash scripts/restore.sh snapshots/corpus-2026-11-19-vectors.dump
+   ```
+   Otherwise embed every chunk that has no vector yet (also applies the optional SQL; continues where it
    stopped; prints `0 still missing` when done):
    ```powershell
    .\.venv\Scripts\python.exe -m cee.retrieve.embed --missing
@@ -256,6 +263,9 @@ W11 (map-reduce, ADR-021) was scored on `corpus-2026-11-19` with DeepSeek (#250,
 **18/30** with full-text search on `main` ([docs/results/w11-report.md](results/w11-report.md)) and
 **22/30** with `hybrid-norerank` on `exp/hybrid`
 ([report](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/blob/4d656d8/evals/hybrid-eval/corpus-2026-11-19/deepseek/report.md)).
+W12 (#272, the current defaults: planner off, map and reduce at effort low) scored **24/30**
+adjudicated with full-text search on `main` and **23/30** with `hybrid-norerank` on `exp/hybrid`
+(median about 3 minutes and $0.52 off-peak per question).
 How the pipeline works: [ARCHITECTURE.md, Pipeline](ARCHITECTURE.md#pipeline), or the app's
 Architecture page.
 
@@ -281,10 +291,14 @@ git switch main
 .venv/bin/python -m streamlit run src/cee/app/streamlit_app.py
 .venv/bin/python scripts/eval_run.py --as-of 2026-11-17
 ```
-Hybrid without the reranker (`hybrid-norerank`) on `exp/hybrid`. It needs vectors on and every
-chunk embedded (section 1, "Vectors"); `hybrid` (with the reranker) also needs the reranker model
-(`exp/hybrid` RUN.md, "Hybrid retrieval"). The app reads `RETRIEVAL_MODE` from the environment or
-`.env`; the eval takes `--mode fts | hybrid | hybrid-norerank`:
+Hybrid without the reranker (`hybrid-norerank`) on `exp/hybrid`: the app's **Smart search**. It
+needs vectors on and every chunk embedded (section 1, "Vectors"; the pre-built vectors snapshot
+skips the embedding). On `main` the Ask page's **Search mode** switch is locked on Exact match and
+points to the branch; on `exp/hybrid` it offers Exact match and Smart search, and each answer says
+"Found with: ...". `RETRIEVAL_MODE` (environment or `.env`) only sets which one is picked first.
+`hybrid` (with the reranker) stays in the code for the eval only: the app does not use it (#126:
+lower passage recall, 5 to 9 s slower per search); it needs the reranker model (`exp/hybrid` RUN.md,
+"Hybrid retrieval"). The eval takes `--mode fts | hybrid | hybrid-norerank`:
 ```powershell
 git switch exp/hybrid
 $env:CEE_VECTORS="on"; $env:RETRIEVAL_MODE="hybrid-norerank"
