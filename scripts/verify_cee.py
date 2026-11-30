@@ -1249,14 +1249,17 @@ def demo_combo(page):
     return box
 
 
-def demo_choose(page, text: str, typed: bool = False) -> None:
+def demo_choose(page, text: str, typed: bool = False, mark: bool = False) -> None:
     """Type into the combo box and choose the listed question (exact text) or, typed=True, the typed text itself
-    (Streamlit's "Add: <text>" option, a new option)."""
+    (Streamlit's "Add: <text>" option, a new option). mark=True sets window.__ceeT0 just before the choice is
+    committed (a typed question runs at once, #301)."""
     box = demo_combo(page)
     box.click()
     page.keyboard.type(text)
     option = (page.get_by_role("option", name=re.compile(r"^Add: ")) if typed
               else page.get_by_role("option", name=text, exact=True))
+    if mark:
+        page.evaluate("() => { window.__ceeT0 = performance.now(); }")
     option.first.click()
     wait_idle(page)
     if page.locator("[role=option]").count():   # after a new option the list stays open over the Ask button;
@@ -1416,8 +1419,7 @@ def feature_ask_demo(page, base, rec, ctx):
              "the caveat 'GWIM is not Merrill' is shown and the answer opens on Merrill",
              "GWIM is not Merrill" in body and fx[DEMO_TRAP_Q]["answer_md"].startswith("Merrill"),
              next((ln for ln in body.splitlines() if "GWIM is not Merrill" in ln), "")[:160])
-    page.evaluate("() => { window.__ceeT0 = performance.now(); }")
-    demo_choose(page, DEMO_TYPED_Q, typed=True)   # committing typed text runs Ask at once (#301)
+    demo_choose(page, DEMO_TYPED_Q, typed=True, mark=True)   # committing typed text runs Ask at once (#301)
     took = demo_wait_done(page, DEMO_DECLINE_Q)
     heads = page.locator(".cee-behavior h2")
     heading = heads.first.inner_text() if heads.count() else ""
