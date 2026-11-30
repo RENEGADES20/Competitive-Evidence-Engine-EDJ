@@ -1,7 +1,7 @@
 # Search mode
 
 Branch `exp/hybrid` only (#128). The Ask page sidebar has a **Search mode** switch: Exact
-match (keyword search, `fts`) or Smart search (also finds rephrased wording, `hybrid`), each
+match (keyword search, `fts`) or Smart search (also finds rephrased wording, `hybrid-norerank`; the reranker mode `hybrid` is eval-only), each
 with one help line. The default follows `RETRIEVAL_MODE`. Every answer says which mode found
 it ("Found with: ..." under the heading and "search: ..." in the meta line). The mode is stored
 in `query_log.filters->>'retrieval_mode'`; feedback links to it by `query_id`. With
@@ -9,7 +9,7 @@ in `query_log.filters->>'retrieval_mode'`; feedback links to it by `query_id`. W
 
 ## Sub-features
 
-- `mode-switch`: two options only; `hybrid-norerank` is not offered.
+- `mode-switch`: two options only; Smart search runs `hybrid-norerank`, the reranker (`hybrid`) is not offered.
 - `mode-label`: the answer names its mode; no "hybrid", "rerank" or "FTS" anywhere on the page.
 - `mode-log`: `query_log` and the linked feedback row carry the mode.
 - `mode-off`: vectors off -> Smart search disabled, help line, no crash.
@@ -32,7 +32,8 @@ docs/RUN.md "Hybrid retrieval") `verify_cee.py run --mode hybrid`. `--mode` goes
 
 ## Gotchas
 
-- `RETRIEVAL_MODE=hybrid-norerank` shows as Smart search in the switch default.
+- `RETRIEVAL_MODE=hybrid` or `hybrid-norerank` both make Smart search the switch default; a Smart search
+  query logs `retrieval_mode = hybrid-norerank`.
 - The pipeline trace says "(hybrid)" internally; the page translates it to "(Smart search)".
 - Since #240 Smart search plans the question like Exact match (the same parts, the same token
   budget); only how passages are found and ranked differs. The two-firm check in ask-progress

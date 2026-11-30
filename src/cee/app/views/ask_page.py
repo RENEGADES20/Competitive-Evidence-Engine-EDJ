@@ -28,7 +28,8 @@ BEHAVIOR_TEXT = {
 
 # One plain sentence under the heading, so a first-time reader knows what kind of answer this is.
 BEHAVIOR_HELP = {
-    "answer": "Each numbered point below comes from a stored document; click its code to read the passage.",
+    "answer": "Each point ends with footnotes [n]: click one to jump to the evidence card it comes from; "
+              "the card links to the stored passage.",
     "answer_with_boundary": "These are the facts on record. Deciding what they mean for your firm is left to you.",
     "gap_with_adjacent": "The stored documents do not answer this directly. Anything close is shown "
                          "below and marked as adjacent; the box says what is missing.",
@@ -79,20 +80,22 @@ def filters_sidebar() -> dict:
 
 
 # The two search modes a user can pick (#128). Plain names only: the UI never says how the
-# search works inside. hybrid-norerank is for comparison runs and is not offered.
-MODE_LABELS = {"fts": "Exact match", "hybrid": "Smart search"}
+# search works inside. Smart search is hybrid-norerank: the reranker (mode "hybrid") stays in the code
+# for the eval only (#126: lower passage recall, 5-9 s slower per search).
+SMART = "hybrid-norerank"
+MODE_LABELS = {"fts": "Exact match", SMART: "Smart search"}
 MODE_HELP = {"fts": "Finds passages that use the words of your question. Predictable.",
-             "hybrid": "Also finds passages that say the same thing in other words. A few seconds slower."}
+             SMART: "Also finds passages that say the same thing in other words."}
 SMART_OFF = "Smart search is not set up on this computer, so Exact match is used."
 
 
 def default_mode() -> str:
     mode = settings().retrieval_mode
-    return "hybrid" if mode.startswith("hybrid") else "fts"
+    return SMART if mode.startswith("hybrid") else "fts"
 
 
 def mode_label(mode: str) -> str:
-    return MODE_LABELS.get(mode, MODE_LABELS["hybrid"] if mode.startswith("hybrid") else mode)
+    return MODE_LABELS.get(mode, MODE_LABELS[SMART] if mode.startswith("hybrid") else mode)
 
 
 def search_mode_sidebar() -> str:
@@ -127,11 +130,17 @@ SMART_SETUP_ERRORS = {"HybridUnavailable", "MissingVectors", "RerankerNotCached"
 PLAN_HEADING = "Plan"
 EVIDENCE_HEADING = "Evidence so far"
 EVIDENCE_HELP = ("Cited passages found while the answer is written; each comes from a stored document. "
-                 "The answer below is the complete result.")
+                 "The answer appears above them once its checks are done.")
+# #291: after the run (and on every rerun) the full evidence list sits under the answer; footnote [n] -> card n
+EVIDENCE_FINAL_HEADING = "Evidence"
+EVIDENCE_FINAL_HELP = ("Every passage the answer cites, each from a stored document; footnote [n] in the answer "
+                       "opens card n. A SOURCE card is a cited passage with no extracted evidence line.")
+SOURCE_LABEL = "SOURCE"
+EXCERPT_CHARS = 240
 # #275: the reduce's claims as they stream, each after the per-claim checks (citation in the matrix, figures,
-# dates); replaced by the final answer once every check, gap and caveat is done.
+# dates); replaced by the final answer once every check, gap and caveat is done. #291: drawn above the evidence.
 EARLY_HEADING = "Answer (in progress: checks running)"
-EARLY_HELP = ("Each point below has passed its citation, figure and date checks. The order may change and "
+EARLY_HELP = ("Each point has passed its citation, figure and date checks. The order may change and "
               "duplicates may be removed when the remaining checks finish; gaps and caveats come with the full answer.")
 STALL_TEXT = ("The model stopped sending the answer (no output for {idle:g} s), so this answer was not built. "
               "Nothing partial is shown.")
@@ -161,6 +170,66 @@ def evidence_label(line: dict) -> str:
     from cee.retrieve.planner import firm_name
     firm = firm_name(line["entity"]) if line.get("entity") else "Research"
     return f"EVIDENCE - {firm} - {line.get('aspect', '')}"
+
+
+def list_form(query, aspects) -> bool:
+    """#291: a list-form answer (one item per claim, with why-lines) is drawn as a numbered list; any other answer as
+    one paragraph. #292: the rule is reduce.list_form, the one the reduce wrote the answer by (streamed and final)."""
+    from cee.answer.reduce import list_form as form
+    return form(aspects, query)
+
+
+def answer_aspects(r: Result) -> list:
+    if r.matrix is not None:
+        return list(getattr(r.matrix, "aspects", []) or [])
+    return list(r.plan.aspects) if r.plan is not None else []
+
+
+def _excerpt(h) -> str:
+    text = " ".join(str(getattr(h, "text", "") or "").split())
+    return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS].rsplit(" ", 1)[0] + " ..."
+
+
+def line_card(line: dict) -> dict:
+    return {"label": evidence_label(line), "text": line["text"], "hits": list(line["hits"])}
+
+
+def footnote_items(cards: list[dict], claims, by_id: dict) -> list[dict]:
+    """#291: one answer item per claim with its footnotes: for each cited chunk id in the retrieved set (by_id), the
+    first card that cites it; a cited chunk no card cites gets a SOURCE card appended to `cards` (so every footnote
+    resolves, ground rule 1). An id outside the retrieved set gets no footnote and no card: it stays a flagged,
+    unlinked chip (never a composed source). Mutates `cards`."""
+    first: dict[str, int] = {}
+    for n, c in enumerate(cards, start=1):
+        for h in c["hits"]:
+            first.setdefault(h.chunk_id, n)
+    items = []
+    for c in claims:
+        notes: list[int] = []
+        unlinked: list[str] = []
+        for cid in c.chunk_ids:
+            h = by_id.get(cid)
+            if h is None:
+                unlinked.append(cid)
+                continue
+            if cid not in first:
+                cards.append({"label": SOURCE_LABEL, "text": _excerpt(h), "hits": [h]})
+                first[cid] = len(cards)
+            if first[cid] not in notes:
+                notes.append(first[cid])
+        items.append({"text": c.text, "footnotes": notes, "unlinked": unlinked, "flags": list(c.flags)})
+    return items
+
+
+def evidence_cards(lines: list[dict], claims, hits, computations=()) -> tuple[list[dict], list[dict]]:
+    """#291: (cards, items): the evidence cards (the run's evidence lines in order, then the extra SOURCE cards) and
+    the answer items with footnotes into them. No evidence lines (MAP=off, a code-built answer, an answer from the
+    run cache): the cards are the answer's cited chunks. #292 v8: the computability statements follow as items
+    marked box=True (drawn as the Computability box, not in the answer paragraph)."""
+    cards = [line_card(line) for line in lines]
+    by_id = {h.chunk_id: h for h in hits}
+    items = footnote_items(cards, claims, by_id)
+    return cards, items + [{**it, "box": True} for it in footnote_items(cards, list(computations), by_id)]
 
 
 @dataclass
@@ -250,9 +319,12 @@ def ask_with_trace(question: str, filters: dict | None = None, mode: str = "fts"
     st.session_state["ask_run"] = run   # replaced before the new worker starts
     bar = st.progress(0.0, text="Reading the question")
     plan_slot = st.empty()
-    evidence = st.container()
-    early = st.empty()   # #275: the streamed claims; emptied when the final answer or a failure is shown
-    early_box = {"c": None}
+    # #291: the answer's slot sits between the plan line and the evidence; st.empty() takes no height until the
+    # first checked claim streams in, so nothing is reserved. The final answer replaces the streamed claims there.
+    answer_slot = st.empty()
+    ev_slot = st.empty()
+    evidence = ev_slot.container()
+    stream: dict = {"cards": [], "claims": [], "by_id": {}, "query": None, "aspects": []}
     stop_slot = st.empty()
     elapsed = st.empty()
     box = st.status("Building the answer", expanded=True)
@@ -262,28 +334,29 @@ def ask_with_trace(question: str, filters: dict | None = None, mode: str = "fts"
     def on_event(kind: str, data: dict) -> None:
         if kind == "plan":
             run.plan_text = data["text"]
+            stream["query"], stream["aspects"] = data.get("query"), list(getattr(data.get("plan"), "aspects", []))
             plan_slot.markdown(f"**{PLAN_HEADING}:** {escape(data['text'])}", unsafe_allow_html=True)
             return
-        if kind == "claim":
-            if early_box["c"] is None:
-                early_box["c"] = early.container()
-                with early_box["c"]:
-                    st.markdown(f"**{EARLY_HEADING}**")
-                    st.caption(EARLY_HELP)
-            c = data["claim"]
-            chips = [(h.chunk_id, h.source_tier, source_label(h), True) for h in data["hits"]]
-            with early_box["c"]:
-                ui.claim_card(data["n"], c.text, chips, label="CLAIM (CHECKING)")
+        if kind == "claim":   # #291: sentence by sentence into the answer slot; only the new one fades in
+            stream["claims"].append(data["claim"])
+            stream["by_id"].update({h.chunk_id: h for h in data["hits"]})
+            cards = stream["cards"]
+            drawn = len(cards)
+            items = footnote_items(cards, stream["claims"], stream["by_id"])
+            _draw_cards(evidence, cards, drawn)
+            with answer_slot.container():
+                st.markdown(f"**{EARLY_HEADING}**")
+                st.caption(EARLY_HELP)
+                ui.answer_block(items, list_form(stream["query"], stream["aspects"]), fade_from=len(items) - 1)
             return
         if kind != "evidence":
             return
-        with evidence:
-            if not run.evidence:
-                st.markdown(f"**{EVIDENCE_HEADING}**")
-                st.caption(EVIDENCE_HELP)
-            for line in data["lines"]:
-                run.evidence.append(line)
-                _evidence_card(len(run.evidence), line)
+        drawn = len(stream["cards"])
+        for line in data["lines"]:
+            run.evidence.append(line)
+            stream["cards"].append(line_card(line))
+            stream["by_id"].update({h.chunk_id: h for h in line["hits"]})
+        _draw_cards(evidence, stream["cards"], drawn)
 
     def progress(stage: str, state: str, text: str) -> None:
         for internal in ("hybrid-norerank", "hybrid"):  # the trace names the mode the user picked
@@ -324,15 +397,22 @@ def ask_with_trace(question: str, filters: dict | None = None, mode: str = "fts"
         run.status = "stopped"
         raise
     bar.empty()
-    early.empty()   # #275: no early claim stays on screen without a final answer
     stop_slot.empty()
     elapsed.empty()
     kind, payload = end
     if kind == "done" and not run.token.is_set():
         run.status, run.result = "done", payload
+        # #291: the final answer replaces the streamed claims in the same slot; the evidence slot becomes the full
+        # list (with the SOURCE cards the final answer needs); the footer and feedback follow (render).
+        cards, items = evidence_cards(run.evidence, payload.answer.claims, payload.hits, payload.answer.computations)
+        with answer_slot.container():
+            answer_body(payload, filters, items, fade=not stream["claims"])
+        with ev_slot.container():
+            evidence_list(cards)
         box.update(label=f"How this answer was built: {len(steps)} steps in {time.perf_counter() - start:.1f} s",
                    state="complete", expanded=False)
         return payload
+    answer_slot.empty()   # #275 / #277 rule 1: no streamed claim stays on screen without a final answer
     from cee.answer.cancel import Cancelled
     from cee.answer.llm import StreamIdle
     if kind == "done" or isinstance(payload, Cancelled):   # stopped (a late result is never shown)
@@ -358,9 +438,33 @@ def ask_with_trace(question: str, filters: dict | None = None, mode: str = "fts"
     return None
 
 
+def _card(n: int, card: dict) -> None:
+    chips = [(h.chunk_id, h.source_tier, source_label(h), True) for h in card["hits"]]
+    ui.claim_card(n, card["text"], chips, label=card["label"], anchor=True)
+
+
 def _evidence_card(n: int, line: dict) -> None:
-    chips = [(h.chunk_id, h.source_tier, source_label(h), True) for h in line["hits"]]
-    ui.claim_card(n, line["text"], chips, label=evidence_label(line))
+    _card(n, line_card(line))
+
+
+def _draw_cards(where, cards: list[dict], drawn: int) -> None:
+    """Append cards[drawn:] to the running page's evidence container (the heading before the first card)."""
+    with where:
+        if drawn == 0 and cards:
+            st.markdown(f"**{EVIDENCE_HEADING}**")
+            st.caption(EVIDENCE_HELP)
+        for n in range(drawn + 1, len(cards) + 1):
+            _card(n, cards[n - 1])
+
+
+def evidence_list(cards: list[dict]) -> None:
+    """#291: the full evidence list under a finished answer (first draw and every rerun)."""
+    if not cards:
+        return
+    st.markdown(f"**{EVIDENCE_FINAL_HEADING}**")
+    st.caption(EVIDENCE_FINAL_HELP)
+    for n, card in enumerate(cards, start=1):
+        _card(n, card)
 
 
 def _stopped_note(run: Run) -> None:
@@ -424,10 +528,120 @@ def has_failed_calls(r: Result | None) -> bool:
     return plan_failed or any(c.get("failed_call") or c.get("invalid") for c in calls)
 
 
+DEMO_KEY = "demo_mode"   # #299: the Demo toggle (default from ?demo=1 or CEE_DEMO=1)
+DEMO_QUESTION_KEY = "demo_question"   # #301: the combo box that stands in for the Question box in demo mode
+# #303: Streamlit 1.64's combo box sets an internal "selection just happened" flag when an option is picked and clears it
+# on the next Enter, which it then ignores, so after a mouse pick the first Enter on newly typed text did nothing (the
+# hidden "Add:" row used to be the way round it). After a mouse pick this sends one Enter to the box, which only clears
+# the flag: the box's value already equals the pick, so nothing is committed. Runs once per page (window flag).
+DEMO_ENTER_JS = """<script>
+(() => { if (window.__ceeEnterFix) return; window.__ceeEnterFix = true;
+  document.addEventListener('click', (ev) => {
+    if (!ev.isTrusted || !ev.target.closest('[data-testid="stSelectboxVirtualDropdown"] [role="option"]')) return;
+    setTimeout(() => { const box = document.querySelector('.st-key-demo_question input');
+      if (box) box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', bubbles: true})); }, 60);
+  }, true);
+})();
+</script>"""
+# The live page's wording, shared by both modes so they cannot drift apart (#301)
+ASK_CAPTION = ("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
+               "Raymond James. Every point in the answer links to the stored document it comes from; "
+               "if nothing is stored, the answer says so.")
+ASK_PLACEHOLDER = "What does Edward Jones's 10-K say about its number of financial advisors?"
+EMPTY_TEXT = ("No question yet. Type one above and click Ask; the answer appears here, "
+              "with a link to the source of every point.")
+
+
+def demo_toggle() -> bool:
+    """#301: a small, muted toggle pinned to the bottom-left corner of the window (components.CSS,
+    .st-key-cee-demo, position:fixed). It is drawn in the main area, not the sidebar: a collapsed sidebar is moved
+    off-screen with a transform, which would take a fixed child with it. No help, no caption: the toggle is the only
+    visible sign of the mode."""
+    from cee.app.demo.replay import demo_default
+    if DEMO_KEY not in st.session_state:
+        st.session_state[DEMO_KEY] = demo_default(st.query_params)
+    with st.container(key="cee-demo"):
+        on = st.toggle("Demo", key=DEMO_KEY)
+    return bool(on)
+
+
+def demo_entry(value, fx: dict) -> dict | None:
+    """#301: the fixture entry for the combo box's value: a listed question maps to its entry, typed text is matched
+    (id, exact or close wording); None when nothing is close."""
+    from cee.app.demo import replay as demo
+    text = (value or "").strip()
+    return next((e for e in demo.entries(fx) if e["text"] == text), None) or demo.match(text, fx)
+
+
+def demo_no_match() -> None:
+    """#301: a question with no close match gets what live shows when nothing is stored for it (a refuse answer built
+    by code, validate.empty_retrieval_answer), so nothing reveals the mode."""
+    from types import SimpleNamespace
+
+    from cee.answer.validate import empty_retrieval_answer
+    a = empty_retrieval_answer(SimpleNamespace(unmapped=[], entities=[]))
+    ui.behavior_header(BEHAVIOR_TEXT[a.behavior], a.behavior)
+    st.caption(BEHAVIOR_HELP[a.behavior])
+    for g in a.gaps:
+        ui.gap_box(g.what, g.suggested_source, g.flags)
+
+
+def _on_demo_commit() -> None:
+    """#301: typed text committed with Enter (a new option of the combo box) runs Ask at once, so a presenter can type
+    and press Enter. Picking a listed question only fills the box, as live; Ask then runs it."""
+    from cee.app.demo.replay import entries
+    value = (st.session_state.get(DEMO_QUESTION_KEY) or "").strip()
+    if value and value not in {e["text"] for e in entries()}:
+        st.session_state["demo_auto_ask"] = True
+
+
+def demo_page(filters: dict | None = None) -> None:
+    """#299/#301: the Ask page in demo mode, identical to live except the question box: one "Question" combo box,
+    typeable and with a dropdown of the 30 questions. Ask replays the fixture's result (no call to cee.ask.ask, no
+    model, no search). Filters are ignored. The replayed answer is kept in st.session_state["last_answer_demo"], so a
+    rerun redraws it without replaying."""
+    from cee.app.demo import replay as demo
+    fx = demo.load_fixture()
+    by_id = {e["id"]: e for e in demo.entries(fx)}
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        ui.eyebrow("Evidence, not opinion")
+        ui.hero("What is known, and", "where", "it was said.")
+        st.caption(ASK_CAPTION)
+        question = st.selectbox("Question", [e["text"] for e in by_id.values()], index=None, key=DEMO_QUESTION_KEY,
+                                accept_new_options=True, placeholder=ASK_PLACEHOLDER, on_change=_on_demo_commit)
+        asked = st.button("Ask", type="primary")
+        asked = bool(st.session_state.pop("demo_auto_ask", False)) or asked
+    with st.container(key="cee-demo-js"):   # #303: hidden by CSS; the script only (see DEMO_ENTER_JS)
+        st.html(DEMO_ENTER_JS, unsafe_allow_javascript=True)
+    with right:
+        s = ui.corpus_stats()
+        ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),
+                                         ("FIRMS", str(s["firms"]))])
+    if asked and (question or "").strip():
+        entry = demo_entry(question, fx)
+        if entry is None:
+            st.session_state["last_answer_demo"] = None
+            demo_no_match()
+            return
+        meta = demo.meta_for(entry, filters_text(filters or {}))
+        took = demo.replay(entry, fx, meta=meta)
+        st.session_state["last_answer_demo"] = (entry["id"], took, meta)
+        return
+    last = st.session_state.get("last_answer_demo")
+    if last and last[0] in by_id:
+        demo.show(by_id[last[0]], fx, last[2] if len(last) > 2 else None)
+        return
+    ui.empty_state(EMPTY_TEXT)
+
+
 def render() -> None:
     _ticker()
     mode = search_mode_sidebar()
     filters = filters_sidebar()
+    if demo_toggle():   # #299: demo mode replays the fixture's answers; live mode below is unchanged
+        demo_page(filters)
+        return
     run: Run | None = st.session_state.get("ask_run")
     if run is not None and run.status != "running" and run.alive():
         run.thread.join(GRACE_S)   # the usual case: the stopped worker ends within a second
@@ -437,10 +651,8 @@ def render() -> None:
     with left:
         ui.eyebrow("Evidence, not opinion")
         ui.hero("What is known, and", "where", "it was said.")
-        st.caption("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
-                   "Raymond James. Every point in the answer links to the stored document it comes from; "
-                   "if nothing is stored, the answer says so.")
-        question = st.text_input("Question", placeholder="What does Edward Jones's 10-K say about its number of financial advisors?")
+        st.caption(ASK_CAPTION)
+        question = st.text_input("Question", placeholder=ASK_PLACEHOLDER)
         asked = st.button("Ask", type="primary", disabled=busy) and not busy
         if busy:
             st.caption(ASK_BUSY_TEXT)
@@ -450,46 +662,51 @@ def render() -> None:
         ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),
                                          ("FIRMS", str(s["firms"]))])
 
+    fresh = None   # #291: a run that just finished has drawn its answer and evidence already
     if asked and question.strip():
-        r = ask_with_trace(question, filters, mode)   # a new run and a new run cache
+        fresh = ask_with_trace(question, filters, mode)   # a new run and a new run cache
         # Kept for reruns: clicking a feedback control reruns the page, the answer must stay.
-        st.session_state["last_answer"] = (r, filters) if r else None
-        if r is None:
+        st.session_state["last_answer"] = (fresh, filters) if fresh else None
+        if fresh is None:
             return
     elif retry and run is not None and run.status != "running" and not run.alive():
         # #277: one attempt with the saved question and filters; finished calls come from the run cache
-        r = ask_with_trace(run.question, run.filters, run.mode, cache=run.cache)
-        st.session_state["last_answer"] = (r, run.filters) if r else None
-        if r is None:
+        fresh = ask_with_trace(run.question, run.filters, run.mode, cache=run.cache)
+        st.session_state["last_answer"] = (fresh, run.filters) if fresh else None
+        if fresh is None:
             return
     elif run is not None and run.status in ("stopped", "failed"):
         show_halted(run)   # the Stop click's rerun included: never starts a run
         return
     last = st.session_state.get("last_answer")
     if not last:
-        ui.empty_state("No question yet. Type one above and click Ask; the answer appears here, "
-                       "with a link to the source of every point.")
+        ui.empty_state(EMPTY_TEXT)
         return
-    show_answer(*last)
     run = st.session_state.get("ask_run")
+    if fresh is not None:
+        answer_footer(*last)
+    else:   # #291: any rerun draws answer, boxes, the run's evidence list, footer and feedback from session state
+        show_answer(*last, evidence=run.evidence if run is not None and run.result is last[0] else None)
     if run is not None and run.status == "done" and run.result is last[0] and has_failed_calls(run.result):
         _retry_button(run, RETRY_FAILED_LABEL)
 
 
-def show_answer(r: Result, filters: dict) -> None:
-    a = r.answer
+def _chips(r: Result, chunk_ids) -> list[tuple]:
+    """One chip per citation: its own source label and tier. An id that is not in the
+    retrieved set is shown, flagged, and not linked (no composed source)."""
     by_id = {h.chunk_id: h for h in r.hits}
+    out = []
+    for cid in chunk_ids:
+        h = by_id.get(cid)
+        out.append((cid, h.source_tier, source_label(h), True) if h
+                   else (cid, None, "not in the retrieved set", False))
+    return out
 
-    def chips(chunk_ids):
-        """One chip per citation: its own source label and tier. An id that is not in the
-        retrieved set is shown, flagged, and not linked (no composed source)."""
-        out = []
-        for cid in chunk_ids:
-            h = by_id.get(cid)
-            out.append((cid, h.source_tier, source_label(h), True) if h
-                       else (cid, None, "not in the retrieved set", False))
-        return out
 
+def answer_body(r: Result, filters: dict, items: list[dict], fade: bool = False) -> None:
+    """#291: the answer (a paragraph with footnotes, or a numbered list for a window / recency answer), then the
+    adjacent items, withheld notice, caveats, gaps and coverage note (never collapsed)."""
+    a = r.answer
     ui.behavior_header(BEHAVIOR_TEXT[a.behavior], a.behavior)
     st.markdown(f'<div class="cee-meta">Found with: {mode_label(r.retrieval_mode)}</div>', unsafe_allow_html=True)
     st.caption(BEHAVIOR_HELP[a.behavior])
@@ -497,30 +714,49 @@ def show_answer(r: Result, filters: dict) -> None:
         st.warning(a.incomplete_note)
     if a.behavior in ("refuse", "gap_with_adjacent") and filters_text(filters) != "none":
         st.info(FILTERS_HINT)
-    for i, c in enumerate(a.claims, start=1):
-        ui.claim_card(i, c.text, chips(c.chunk_ids), "", c.flags)
+    sentences = [it for it in items if not it.get("box")]
+    if sentences:
+        ui.answer_block(sentences, list_form(r.query, answer_aspects(r)), fade_from=None, block_fade=fade)
     for i, c in enumerate(a.adjacent, start=1):
-        ui.claim_card(i, c.text, chips(c.chunk_ids), "", c.flags,
+        ui.claim_card(i, c.text, _chips(r, c.chunk_ids), "", c.flags,
                       label="ADJACENT EVIDENCE", note=c.differs_because)
     if a.withheld:
         ui.withheld_box(WITHHELD_NOTICE)
+    for it in items:   # #292 v8: the code's computability statements, next to the caveats
+        if it.get("box"):
+            ui.computability_box(it)
     for cav in a.caveats:
         ui.caveat_box(cav)
     for g in a.gaps:
         ui.gap_box(g.what, g.suggested_source, g.flags)
     if a.coverage_note:
         ui.coverage_box(a.coverage_note)
+
+
+def answer_footer(r: Result, filters: dict) -> None:
+    a = r.answer
     st.markdown(f'<div class="cee-meta">Query #{r.query_id} | search: {mode_label(r.retrieval_mode)} | firms: {footer_firms(r.query)} | '
-                f'filters: {escape(filters_text(filters))} | {len(r.hits)} passages found | model: {settings().llm_provider} | LLM called: {a.llm_called}</div>', unsafe_allow_html=True)
+                f'filters: {escape(filters_text(filters))} | {len(r.hits)} passages found | LLM called: {a.llm_called}</div>', unsafe_allow_html=True)
     feedback_form(r.query_id)
+
+
+def show_answer(r: Result, filters: dict, evidence: list[dict] | None = None) -> None:
+    """#291: a finished answer from session state: answer, boxes, the full evidence list (the run's evidence lines
+    plus SOURCE cards; without evidence lines, the answer's cited chunks), footer and feedback. No run, no call."""
+    cards, items = evidence_cards(evidence or [], r.answer.claims, r.hits, r.answer.computations)
+    answer_body(r, filters, items)
+    evidence_list(cards)
+    answer_footer(r, filters)
 
 
 RATINGS = {"Helpful": HELPFUL, "Not helpful": NOT_HELPFUL}
 
 
-def feedback_form(query_id: int | None) -> None:
+def feedback_form(query_id: int | None, save=None) -> None:
     """Rating + optional comment, stored against the query (#62). Sending again for the same
-    query replaces the earlier feedback (src/cee/feedback.py)."""
+    query replaces the earlier feedback (src/cee/feedback.py). `save` (#301): demo mode passes one that stores
+    nothing and returns "saved", so the form looks and answers as live's."""
+    save = save or save_feedback
     if query_id is None:
         return
     with st.form(key=f"feedback-{query_id}", border=True):
@@ -532,6 +768,6 @@ def feedback_form(query_id: int | None) -> None:
         if rating is None:
             st.warning("Pick Helpful or Not helpful first.")
         else:
-            how = save_feedback(query_id, RATINGS[rating], comment)
+            how = save(query_id, RATINGS[rating], comment)
             st.success(f"Feedback {how} for query #{query_id}"
                        + (" (replaces the earlier one)." if how == "updated" else "."))

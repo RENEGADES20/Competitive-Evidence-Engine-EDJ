@@ -65,10 +65,17 @@ TWO_FIRM_Q = "How do Morgan Stanley and Raymond James approach advisor recruitin
 # RJF is the gap; with trade press loaded (#57) RJF has on-theme articles and no firm is).
 THEME_GAP_Q = "What do we know about the generational wealth transfer, and how are these five preparing for it?"
 THEME_GAP_NOTE = "No passages on the theme (Generational wealth transfer) for"
+# ask-layout (#291): the answer above the evidence, footnotes into the cards, kept on a Coverage -> Ask round trip.
+# (question id, list form expected): Q26 has its own time window, so its answer is a numbered list.
+LAYOUT_QS = [("Q5", False), ("Q8", False), ("Q24", False), ("Q26", True)]
 # ask-stop-retry (#277) runs last: it leaves query_log rows with no answer (the other features read the newest
 # answered row anyway)
-FEATURES = ["ask-answer", "ask-progress", "open-citation", "gap-path", "invalid-chunk", "download-document", "coverage", "filters", "feedback",
-            "search-mode", "architecture-page", "ask-stop-retry"]
+FEATURES = ["ask-answer", "ask-layout", "ask-progress", "open-citation", "gap-path", "invalid-chunk", "download-document", "coverage", "filters", "feedback",
+            "search-mode", "architecture-page", "ask-demo", "ask-stop-retry"]
+# ask-demo (#299, #301): the replay of the fixture's answers (?demo=1); the trap question and the decline question
+DEMO_TRAP_Q, DEMO_DECLINE_Q = "Q4", "Q30"
+DEMO_NO_MATCH_Q = "What is the weather in Paris tomorrow?"
+DEMO_MAX_S = 5.0
 ASSETS = REPO / "docs" / "assets"
 
 
@@ -343,11 +350,36 @@ def check_part_gaps(rec, page, what: str) -> None:
     import json as _json
     # base64: passage text holds non-ASCII characters the console code page cannot decode
     b64 = psql(VERIFY_DB, "SELECT encode(convert_to(json_build_object('parts', filters->'plan'->'parts', "
+                          "'aspects', filters->'plan'->'aspects', "
+                          "'cells', filters->'map'->'cells', 'version', filters->'reduce'->>'version', "
                           "'answer', answer)::text, 'UTF8'), 'base64') FROM query_log WHERE answer IS NOT NULL ORDER BY query_id DESC LIMIT 1")
     row = _json.loads(base64.b64decode("".join(b64.split())).decode("utf-8"))
     parts = [p["id"] for p in row["parts"] or []]
     # #247: the reduce answers a part with a claim, an adjacent item or a matrix gap (code-built)
     cited = {c.get("part_id") for c in [*row["answer"]["claims"], *row["answer"]["adjacent"]]}
+    if row.get("version") == "v8":   # #292 v8: a holding cell is covered by the evidence list under the answer
+        cited |= {cid for cid, cell in (row.get("cells") or {}).items()
+                  if cell.get("label") == "derived" or (cell.get("effective_label") == "fact")}
+    if row.get("version") == "v9":   # #297 v9: only a holding cell the question did not ask for is in the evidence list
+        aspects = {a.get("id"): a for a in row.get("aspects") or []}
+
+        def holds(cell):
+            return cell.get("effective_label") == "fact" or (
+                cell.get("label") == "derived" and bool((cell.get("derivation") or {}).get("ok")))
+
+        def asked(cell):   # mirrors cee.answer.validate.asked_cell
+            a = aspects.get(cell.get("aspect_id")) or {}
+            if not holds(cell) or a.get("kind") == "comparison" or a.get("proxy"):
+                return False
+            return cell.get("role") in ("named", "all", "research") or (
+                cell.get("role") == "competitor" and cell.get("entity") in (a.get("asked_firms") or []))
+        cited |= {cid for cid, cell in (row.get("cells") or {}).items() if holds(cell) and not asked(cell)}
+    if row.get("version") in ("v7", "v9"):   # #292: a sentence with an aspect id covers each cell of it whose chunk it cites
+        for cid, cell in (row.get("cells") or {}).items():
+            own = {k for i in cell.get("items") or [] for k in i.get("chunk_ids") or []}
+            if any(c.get("part_id") == cell.get("aspect_id") and own & set(c.get("chunk_ids") or [])
+                   for c in row["answer"]["claims"]):
+                cited.add(cid)
     gapped = {g.get("part_id") for g in row["answer"]["gaps"] if "part_gap" not in (g.get("flags") or [])}
     expected = [p for p in parts if p not in cited and p not in gapped]
     gaps = [g for g in row["answer"]["gaps"] if "part_gap" in (g.get("flags") or [])]
@@ -359,6 +391,128 @@ def check_part_gaps(rec, page, what: str) -> None:
              f"one 'part_gap' gap per plan part without a mock claim ({expected or 'none'}), each shown with its chip",
              ok, f"parts {parts}; mock claim parts {sorted(p for p in cited if p)}; part gaps "
                  f"{[(g['part_id'], g['what'][:70]) for g in gaps]}; shown {len(shown)}; chips {body.count('part_gap')}")
+
+
+def question_text(qid: str) -> str:
+    import yaml
+    data = yaml.safe_load((REPO / "evals" / "questions.yaml").read_text(encoding="utf-8"))
+    return next(q["text"] for q in data["questions"] if q["id"] == qid)
+
+
+LAYOUT_JS = """() => {
+  const top = el => el ? el.getBoundingClientRect().top : null;
+  const ans = document.querySelector('.cee-answer');
+  const head = document.querySelector('.cee-behavior h2');
+  const cards = [...document.querySelectorAll('.cee-claim[id^="cee-ev-"]')];
+  const hrefs = [...document.querySelectorAll('.cee-answer a[href^="#cee-ev-"]')].map(a => a.getAttribute('href'));
+  return {answer: top(ans), heading: top(head), firstCard: top(cards[0]), cards: cards.length,
+          list: !!document.querySelector('.cee-answer ol'), paragraph: !!document.querySelector('.cee-answer p'),
+          footnotes: hrefs.length, missing: hrefs.filter(h => !document.getElementById(h.slice(1))),
+          streamed: document.body.innerText.includes('Answer (in progress')};
+}"""
+
+
+def answer_layout(page) -> dict:
+    return page.evaluate(LAYOUT_JS)
+
+
+def check_layout(rec, page, what: str, want_list: bool) -> dict:
+    """#291: the answer (or, with no claims, its heading) above the first evidence card; every footnote [n] has
+    its card #cee-ev-n; a window / recency answer is a numbered list, any other a paragraph."""
+    lay = answer_layout(page)
+    above = lay["answer"] if lay["answer"] is not None else lay["heading"]
+    form_ok = lay["answer"] is None or (lay["list"] if want_list else (lay["paragraph"] and not lay["list"]))
+    ok = (above is not None and lay["cards"] > 0 and above < lay["firstCard"] and not lay["missing"]
+          and (lay["footnotes"] > 0 or lay["answer"] is None) and form_ok and not lay["streamed"])
+    rec.step(what, f"answer above the first evidence card, every footnote resolves, "
+                   f"{'a numbered list' if want_list else 'a paragraph'}",
+             ok, f"answer top={lay['answer']}, heading top={lay['heading']}, first card top={lay['firstCard']}, "
+                 f"cards={lay['cards']}, footnotes={lay['footnotes']}, missing={lay['missing']}, "
+                 f"list={lay['list']}, paragraph={lay['paragraph']}")
+    return lay
+
+
+def nav_to(page, name: str) -> None:
+    """A click on the top navigation (same session: session state is kept), not page.goto (a new session)."""
+    page.locator('[data-testid="stTopNavLink"]', has_text=name).first.click()
+
+
+def check_footnote_click(rec, page) -> None:
+    link = page.locator('.cee-answer a[href^="#cee-ev-"]').first
+    if not link.count():
+        return
+    href = link.get_attribute("href")
+    link.click()
+    page.wait_for_timeout(300)
+    target = page.evaluate("() => (document.querySelector(':target') || {}).id || null")
+    rec.step("Click the first footnote (#291)", f"the page jumps to its evidence card ({href})",
+             target == href[1:], f"location target={target}")
+
+
+def check_reduce_version(rec, page, qid: str, want_list: bool) -> None:
+    """#292: the reduce version the newest query_log row used: with REDUCE_PROMPT=v7 a list-form question keeps v5.2
+    and any other gets v7, its paragraph opening with the mock's direct sentence ("In short: "); else the configured
+    version (default REDUCE_PROMPT_DEFAULT: v8 from #292, v5.2 again since #297)."""
+    from cee.config import REDUCE_PROMPT_DEFAULT
+    configured = os.environ.get("REDUCE_PROMPT", "").strip() or REDUCE_PROMPT_DEFAULT
+    synth = configured in ("v7", "v8", "v9")
+    want = "v5.2" if (synth and want_list) else configured
+    got = psql(VERIFY_DB, "SELECT coalesce(filters->'reduce'->>'version', 'none') FROM query_log ORDER BY query_id DESC LIMIT 1")
+    first = page.evaluate("() => { const e = document.querySelector('.cee-answer p, .cee-answer li');"
+                          " return e ? e.innerText.slice(0, 60) : ''; }")
+    direct = (not (synth and not want_list)) or first.startswith("In short: ")
+    rec.step(f"{qid}: read the reduce version of the newest query_log row (REDUCE_PROMPT={configured})",
+             f"version {want}" + ("; the paragraph opens with the direct sentence" if want in ("v7", "v8", "v9") else ""),
+             got == want and direct, f"version={got}; answer starts {first!r}")
+    if want in ("v8", "v9"):
+        check_computability_box(rec, page, qid, cap=want == "v8")
+
+
+BOX_JS = """() => {
+  const boxes = [...document.querySelectorAll('.cee-computability')];
+  const hrefs = boxes.flatMap(b => [...b.querySelectorAll('a[href^="#cee-ev-"]')].map(a => a.getAttribute('href')));
+  return {boxes: boxes.length, footnotes: hrefs.length, missing: hrefs.filter(h => !document.getElementById(h.slice(1))),
+          sentences: document.querySelectorAll('.cee-answer .cee-sent').length,
+          text: boxes.map(b => b.innerText.slice(0, 90))};
+}"""
+
+
+def check_computability_box(rec, page, qid: str, cap: bool = True) -> None:
+    """#292 v8: at most 5 answer sentences (cap; #297 v9 has none); one Computability box per `answer.computations`
+    entry of the newest query_log row (code-written COMPUTED / NOT_COMPUTED, inputs and population sources cited),
+    each with footnotes that resolve to evidence cards."""
+    n = int(psql(VERIFY_DB, "SELECT coalesce(jsonb_array_length((answer::jsonb)->'computations'), 0) FROM query_log "
+                            "WHERE answer IS NOT NULL ORDER BY query_id DESC LIMIT 1") or 0)
+    box = page.evaluate(BOX_JS)
+    ok = (box["boxes"] == n and (not cap or box["sentences"] <= 5) and not box["missing"]
+          and (n == 0 or box["footnotes"] >= n))
+    rec.step(f"{qid}: read the Computability box ({'v8' if cap else 'v9'})",
+             f"{n} box(es) as logged, each with resolving footnotes" + ("; at most 5 answer sentences" if cap else ""),
+             ok, f"boxes={box['boxes']} logged={n} footnotes={box['footnotes']} missing={box['missing']} "
+                 f"sentences={box['sentences']} text={box['text']}")
+
+
+def feature_ask_layout(page, base, rec, ctx):
+    """#291: answer above the evidence for Q5, Q8, Q24, Q26; footnotes resolve; a Coverage -> Ask round trip keeps
+    the answer and the evidence (drawn from session state, no new run)."""
+    for qid, want_list in LAYOUT_QS:
+        ask(page, base, question_text(qid))
+        lay = check_layout(rec, page, f"Ask {qid}; read the layout", want_list)
+        check_reduce_version(rec, page, qid, want_list)
+        if qid == "Q5":
+            check_footnote_click(rec, page)
+        before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_log"))
+        nav_to(page, "Coverage")
+        wait_for_text(page, ["are not shown yet"], "the Coverage page")
+        nav_to(page, "Ask")
+        wait_for_text(page, ["LLM called:"], "the Ask page after the round trip")
+        again = check_layout(rec, page, f"{qid}: Coverage -> Ask round trip", want_list)
+        after = int(psql(VERIFY_DB, "SELECT count(*) FROM query_log"))
+        rec.step(f"{qid}: compare with the answer before the round trip",
+                 "same evidence cards and footnotes, no new run (query_log unchanged)",
+                 again["cards"] == lay["cards"] and again["footnotes"] == lay["footnotes"] and after == before,
+                 f"cards {lay['cards']} -> {again['cards']}, footnotes {lay['footnotes']} -> {again['footnotes']}, "
+                 f"query_log {before} -> {after}")
 
 
 def feature_ask_answer(page, base, rec, ctx):
@@ -461,14 +615,15 @@ def feature_ask_progress(page, base, rec, ctx):
     page.wait_for_function("() => document.body.innerText.includes('Answer (in progress')",
                            timeout=RENDER_TIMEOUT_S * 1000)
     body = page.locator("body").inner_text()
-    early_cards = page.locator(".cee-claim", has_text="CLAIM (CHECKING)")
-    early_chips = early_cards.first.locator(".cee-chip").count() if early_cards.count() else 0
-    rec.step("Look while the answer streams (#275)",
-             "'Answer (in progress: checks running)' with a checked claim card carrying a citation chip; "
-             "no final answer yet",
-             early_cards.count() > 0 and early_chips > 0 and "LLM called:" not in body,
-             f"early claim cards={early_cards.count()}, chips on the first={early_chips}, "
-             f"answer shown={'LLM called:' in body}")
+    lay = answer_layout(page)
+    sentences = page.locator(".cee-answer .cee-sent").count()
+    rec.step("Look while the answer streams (#275, #291)",
+             "'Answer (in progress: checks running)' above the first evidence card: checked sentences with "
+             "footnotes into the cards, every footnote resolves; no final answer yet",
+             sentences > 0 and lay["footnotes"] > 0 and not lay["missing"] and lay["answer"] is not None
+             and lay["firstCard"] is not None and lay["answer"] < lay["firstCard"] and "LLM called:" not in body,
+             f"streamed sentences={sentences}, footnotes={lay['footnotes']}, missing={lay['missing']}, "
+             f"answer top={lay['answer']}, first card top={lay['firstCard']}, answer shown={'LLM called:' in body}")
     wait_for_text(page, ["LLM called:"], "the answer")
     body = page.locator("body").inner_text()
     rec.step("Look once the answer is ready (#275)", "the in-progress block is gone; the final answer shows",
@@ -483,8 +638,8 @@ def feature_ask_progress(page, base, rec, ctx):
     rec.step("Open the trace", f"{len(STAGES)} step lines", len(lines) == len(STAGES), " / ".join(lines)[:400])
     map_line = next((l for l in lines if l.startswith("Map step") or l.startswith("Extracting from")), "")
     rec.step("Read the extract line (#246, #248)",
-             "'Extracting from 1 firm (mock, no model call): N cells: ...; behavior by code: answer'",
-             map_line.startswith("Extracting from 1 firm (mock, no model call):")
+             "'Extracting from 1 firm (no model call): N cells: ...; behavior by code: answer'",
+             map_line.startswith("Extracting from 1 firm (no model call):")
              and map_line.endswith("behavior by code: answer"), map_line)
     research = next((l for l in lines if l.startswith("Re-search")), "")
     rec.step("Read the re-search line (#248)", "'Re-search...' (nothing to re-search, or what was re-searched)",
@@ -504,8 +659,14 @@ def feature_ask_progress(page, base, rec, ctx):
     model = next((l for l in lines if l.startswith("Synthesizing the answer")), "")
     check = next((l for l in lines if "Checking citations" in l), "")
     rec.step("Read the synthesize and citation lines",
-             "'Synthesizing the answer from the evidence matrix (mock, one call)' and 'N matched'",
-             "from the evidence matrix (mock, one call)" in model and "matched" in check, f"{model} | {check}")
+             "'Synthesizing the answer from the evidence matrix (one call)' and 'N matched'",
+             "from the evidence matrix (one call)" in model and "matched" in check, f"{model} | {check}")
+    named = page_provider_words(page)   # #303: trace (open), plan line, status, footer; corpus text left out
+    names_in_trace = provider_words(" | ".join(lines))
+    rec.step("Read the whole page and every trace line (#303)",
+             "no provider or model name (deepseek, anthropic, openai, claude, mock, a model id) and no 'model:' field",
+             not named and not names_in_trace and "LLM called:" in page.locator("body").inner_text(),
+             f"page names={named}; trace names={names_in_trace}")
     ask(page, base, NO_EVIDENCE_Q)
     lines = open_trace(page)
     model = next((l for l in lines if l.startswith("No passages found: no model call")), "")
@@ -768,6 +929,14 @@ def feature_filters(page, base, rec, ctx):
     wait_idle(page)
     side = page.locator("[data-testid='stSidebar']")
     side.get_by_text("Filters", exact=True).wait_for(timeout=RENDER_TIMEOUT_S * 1000)
+    # search-mode: main draws the Exact match / Smart search switch locked, with a pointer to exp/hybrid
+    text = " ".join(side.inner_text().split())
+    radios = side.locator("[data-testid='stRadio'] input")
+    locked = radios.count() == 2 and all(radios.nth(i).is_disabled() for i in range(2))
+    branch_hint = "exp/hybrid branch" in text
+    ok = "Search mode" in text and "Smart search" in text and (locked or not branch_hint)
+    rec.step("Look at the sidebar's Search mode", "switch shown; locked when it points at exp/hybrid", ok,
+             f"locked={locked}, branch hint={branch_hint}")
     side.locator("[data-testid='stMultiSelect'] input").click()
     page.get_by_role("option", name=re.compile(rf"^{FILTER_FIRM} ")).click()
     page.keyboard.press("Escape")
@@ -854,8 +1023,8 @@ def feature_search_mode(page, base, rec, ctx):
     from cee.config import vectors_enabled
     smart_ok = vectors_enabled()
     want_mode = os.environ.get("VERIFY_RETRIEVAL_MODE", "fts")
-    want_mode = "hybrid" if want_mode.startswith("hybrid") and smart_ok else "fts"
-    label = {"fts": "Exact match", "hybrid": "Smart search"}[want_mode]
+    want_mode = "hybrid-norerank" if want_mode.startswith("hybrid") and smart_ok else "fts"   # Smart search
+    label = {"fts": "Exact match", "hybrid-norerank": "Smart search"}[want_mode]
     page.goto(base)
     wait_idle(page)
     side = page.locator("[data-testid='stSidebar']")
@@ -1066,9 +1235,10 @@ def feature_ask_stop_retry(page, base, rec, ctx):
     cards = page.locator(".cee-claim", has_text="EVIDENCE - ").count()
     rec.step("Click Stop during the map (#277)",
              "'Stopped while extracting evidence' within 5 s; the evidence card(s) stay; no answer "
-             "('LLM called:'), no 'Answer (in progress', no Stop button",
+             "('LLM called:', no answer block above the evidence, #291), no 'Answer (in progress', no Stop button",
              "Stopped while extracting evidence" in body and took <= 5 and cards >= 1 and "LLM called:" not in body
-             and "Answer (in progress" not in body and page.get_by_role("button", name="Stop").count() == 0,
+             and "Answer (in progress" not in body and page.locator(".cee-answer").count() == 0
+             and page.get_by_role("button", name="Stop").count() == 0,
              f"stopped after {took:.1f} s, evidence cards={cards}, answer shown={'LLM called:' in body}")
     page.wait_for_timeout(5000)
     body = page.locator("body").inner_text()
@@ -1135,12 +1305,279 @@ def feature_ask_stop_retry(page, base, rec, ctx):
              f"retry_of={run.get('retry_of')}, reused={run.get('reused')}, made={run.get('made')}")
 
 
-DRIVERS = {"ask-answer": feature_ask_answer, "ask-progress": feature_ask_progress,
+# ---------- #303: no provider or model name on the page ----------
+
+def provider_words(text: str, data=()) -> list[str]:
+    from cee.app.demo.replay import load_fixture, model_ids, provider_words as scan
+    return scan(text, list(data), model_ids(load_fixture()))
+
+
+def page_provider_words(page, data=()) -> list[str]:
+    """#303: provider or model names in the page's visible text. Corpus text is data, not page wording: the evidence
+    cards and the answer's sentences (both quote stored passages, which may name a firm's AI partner) are hidden
+    while the text is read, and any `data` strings are removed."""
+    text = page.evaluate("""() => { const els = [...document.querySelectorAll('.cee-claim, .cee-answer, .cee-passage')];
+        const was = els.map(e => e.style.display); els.forEach(e => e.style.display = 'none');
+        const s = document.body.innerText; els.forEach((e, i) => e.style.display = was[i]); return s; }""")
+    return provider_words(text, data)
+
+# ---------- ask-demo (#299, #301) ----------
+
+DEMO_EMPTY = "No question yet"
+DEMO_TYPED_Q = "Merrill standalone profitability"   # typed, not listed: matched to Q30 (close wording)
+DEMO_TELL_RE = re.compile(r"\b(demo|prepared|replay\w*)\b", re.IGNORECASE)
+
+
+def demo_combo(page):
+    """The one "Question" combo box (#301): typeable, with a dropdown of the 30 questions."""
+    box = page.locator(".st-key-demo_question input").first
+    box.wait_for(state="visible", timeout=RENDER_TIMEOUT_S * 1000)
+    return box
+
+
+def demo_type(page, text: str) -> dict:
+    """#303: type into the combo box as a presenter does; what is visible then: the box's value, the listed options
+    shown, and whether any visible text says "Add:" (Streamlit's new-option row, hidden by CSS)."""
+    box = demo_combo(page)
+    box.click()
+    page.keyboard.type(text)
+    page.wait_for_timeout(400)   # the list filters as you type
+    return page.evaluate("""() => { const shown = [...document.querySelectorAll('[role=option]')].filter(
+        o => o.getBoundingClientRect().height > 0 && getComputedStyle(o).visibility !== 'hidden');
+        return {value: document.querySelector('.st-key-demo_question input').value,
+                shown: shown.map(o => o.innerText), add: document.body.innerText.includes('Add:')}; }""")
+
+
+def demo_enter(page, mark: bool = False) -> None:
+    """#303: press Enter on typed text: Streamlit commits it as a new option and the page runs it at once (#301).
+    mark=True sets window.__ceeT0 just before."""
+    if mark:
+        page.evaluate("() => { window.__ceeT0 = performance.now(); }")
+    page.keyboard.press("Enter")
+    wait_idle(page)
+    if page.locator("[role=option]").count():   # a list still open would cover the page
+        page.mouse.click(5, page.viewport_size["height"] // 2)   # a click on empty space closes it (Escape clears)
+        page.wait_for_function("() => !document.querySelector('[role=option]')", timeout=RENDER_TIMEOUT_S * 1000)
+
+
+def demo_choose(page, text: str) -> None:
+    """Type into the combo box and choose the listed question (exact text)."""
+    box = demo_combo(page)
+    box.click()
+    page.keyboard.type(text)
+    page.get_by_role("option", name=text, exact=True).first.click()
+    wait_idle(page)
+    if page.locator("[role=option]").count():   # after a new option the list stays open over the Ask button;
+        page.mouse.click(5, page.viewport_size["height"] // 2)   # a click on empty space closes it (Escape clears)
+        page.wait_for_function("() => !document.querySelector('[role=option]')", timeout=RENDER_TIMEOUT_S * 1000)
+
+
+def demo_wait_done(page, qid: str) -> float:
+    """Wait for the footer of that question's answer (its container key names the question; not visible text); the
+    seconds since window.__ceeT0 (set just before the Ask click), measured in the browser."""
+    page.wait_for_selector(f".st-key-cee-answer-meta-{qid}", timeout=RENDER_TIMEOUT_S * 1000)
+    took = page.evaluate("() => (performance.now() - window.__ceeT0) / 1000")
+    wait_idle(page)
+    return took
+
+
+def demo_click_ask(page) -> None:
+    page.evaluate("() => { window.__ceeT0 = performance.now(); }")
+    page.get_by_role("button", name="Ask").click()
+
+
+def demo_tells(page, data: list[str]) -> list[str]:
+    """#301: demo / prepared / replay words in the page's visible text, the Demo toggle's own label left out and the
+    fixture's data (question texts, cards, the W12 planner's aspect wording) removed first. Case and spacing are
+    normalised, as CSS may upper-case a label."""
+    text = page.evaluate("""() => { const t = document.querySelector('.st-key-cee-demo'); const d = t ? t.style.display : '';
+        if (t) t.style.display = 'none'; const s = document.body.innerText; if (t) t.style.display = d; return s; }""")
+
+    def norm(s: str) -> str:
+        return " ".join(str(s).casefold().split())
+    text = norm(text)
+    for d in sorted({norm(x) for x in data if x}, key=len, reverse=True):
+        text = text.replace(d, " ")
+    return [m.group(0) for m in DEMO_TELL_RE.finditer(text)]
+
+
+def query_log_count() -> int:
+    return int(psql(VERIFY_DB, "SELECT count(*) FROM query_log").strip() or 0)
+
+
+def feature_ask_demo(page, base, rec, ctx):
+    from cee.app.demo.replay import load_fixture
+    fixture = load_fixture()
+    fx = {e["id"]: e for e in fixture["questions"]}
+    data = []
+    for e in fixture["questions"]:
+        data += [e["text"], *(e.get("aspects") or [])]
+        data += [c.get(k, "") for c in e.get("cards") or [] for k in ("text", "label", "quote", "passage")]
+    rows_before = query_log_count()
+    page.goto(base + "?demo=1")
+    wait_for_text(page, [DEMO_EMPTY], "the Ask page")
+    toggle = page.locator(".st-key-cee-demo")
+    vp = page.viewport_size
+
+    def corner() -> dict:
+        return toggle.evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return "
+                               "{o: s.opacity, pos: s.position, x: r.left, bottom: window.innerHeight - r.bottom, "
+                               "visible: r.width > 0 && r.height > 0}; }")
+    c = corner()
+    checked = toggle.locator("input[type=checkbox]").is_checked()
+    in_corner = c["pos"] == "fixed" and c["x"] <= 24 and 0 <= c["bottom"] <= 24 and c["visible"]
+    rec.step("Open the app with ?demo=1 (sidebar open)",
+             "the Demo toggle is on, muted (opacity < 1), pinned to the window's bottom-left corner",
+             checked and float(c["o"]) < 1 and in_corner,
+             f"checked={checked}, opacity={c['o']}, position={c['pos']}, left={c['x']:.0f}px, "
+             f"bottom gap={c['bottom']:.0f}px, viewport={vp}")
+    page.locator("[data-testid='stSidebar']").hover()
+    page.locator("[data-testid='stSidebarCollapseButton'] button, "
+                 "[data-testid='stSidebar'] [data-testid='stBaseButton-headerNoPadding']").first.click()
+    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
+                           ".getAttribute('aria-expanded') === 'false'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_timeout(600)   # the slide-out animation
+    c2 = corner()
+    rec.step("Collapse the sidebar", "the toggle stays in the same corner, visible",
+             c2["visible"] and c2["x"] <= 24 and 0 <= c2["bottom"] <= 24 and abs(c2["x"] - c["x"]) < 2,
+             f"left={c2['x']:.0f}px, bottom gap={c2['bottom']:.0f}px, visible={c2['visible']}")
+    page.locator("[data-testid='stExpandSidebarButton']").first.click()
+    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
+                           ".getAttribute('aria-expanded') === 'true'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_timeout(600)
+    combo = demo_combo(page)
+    label = combo.get_attribute("aria-label")
+    text_inputs = page.locator("[data-testid='stMain'] [data-testid='stTextInput']").count()
+    combo.click()
+    page.wait_for_function("() => document.querySelectorAll('[role=option]').length > 0",
+                           timeout=RENDER_TIMEOUT_S * 1000)
+    options = [o.inner_text() for o in page.get_by_role("option").all()]
+    first_q = fixture["questions"][0]["text"]
+    rec.step("Click the Question box", "one combo box labelled 'Question' (no other question widget) whose dropdown "
+             "lists the questions, without ids",
+             label == "Question" and text_inputs == 0 and bool(options) and options[0] == first_q
+             and not any(re.match(r"Q\d+\b", o) for o in options),
+             f"label={label!r}, other text inputs={text_inputs}, options shown={len(options)}, first={options[:1]}")
+    page.keyboard.press("Escape")
+    demo_choose(page, fx[DEMO_TRAP_Q]["text"])
+    demo_click_ask(page)
+    page.wait_for_function("() => document.querySelector('[data-testid=\"stProgress\"]') && "
+                           "document.body.innerText.includes('Plan:')", timeout=RENDER_TIMEOUT_S * 1000)
+    body = page.locator("body").inner_text()
+    bar = page.locator("[data-testid='stProgress']").count()
+    answer_now = page.locator(".cee-behavior").count()
+    rec.step(f"Choose {DEMO_TRAP_Q} in the dropdown and click Ask; look while it runs",
+             "the progress bar and the plan line, no answer yet",
+             bar > 0 and "Plan:" in body and answer_now == 0,
+             f"bar={bar}, plan={'Plan:' in body}, answer shown={answer_now > 0}")
+    page.wait_for_function("() => document.querySelectorAll('.cee-claim').length > 0", timeout=RENDER_TIMEOUT_S * 1000)
+    cards = page.locator(".cee-claim").count()
+    answer_now = page.locator(".cee-behavior").count()
+    body = page.locator("body").inner_text()
+    page.locator(".cee-claim").first.scroll_into_view_if_needed()
+    rec.step("Look again as the evidence lands", "'Evidence so far' with at least one card; the answer not yet shown",
+             cards > 0 and answer_now == 0 and "Evidence so far" in body,
+             f"cards={cards}, answer shown={answer_now > 0}")
+    took = demo_wait_done(page, DEMO_TRAP_Q)
+    page.locator(".cee-behavior").first.scroll_into_view_if_needed()
+    links = page.locator(".st-key-cee-demo-answer a[href^='#cee-ev-']")
+    hrefs = [links.nth(i).get_attribute("href") for i in range(links.count())]
+    missing = sorted({h for h in hrefs if not page.locator(f"[id='{h[1:]}']").count()})
+    n_cards = len(fx[DEMO_TRAP_Q]["cards"])
+    shown = page.locator("[id^='cee-ev-']").count()
+    rec.step("Wait for the full answer", f"the answer with [n] links to existing cards; {n_cards} evidence cards; "
+             f"Ask to full answer <= {DEMO_MAX_S:g} s",
+             bool(hrefs) and not missing and shown == n_cards and took <= DEMO_MAX_S,
+             f"Ask to full answer {took:.2f} s; footnote links={len(hrefs)}, without a card={missing}, cards={shown}")
+    link = links.first
+    href = link.get_attribute("href")
+    link.click()
+    page.wait_for_timeout(300)
+    target = page.evaluate("() => (document.querySelector(':target') || {}).id || null")
+    rec.step("Click the first footnote", f"the page jumps to its evidence card ({href})", target == href[1:],
+             f"location target={target}")
+    page.evaluate("() => window.scrollTo(0, 0)")
+    found = demo_tells(page, data)
+    named = page_provider_words(page, data)   # #303
+    trace = page.locator("[data-testid='stExpander'] summary").first.inner_text() if \
+        page.locator("[data-testid='stExpander'] summary").count() else ""
+    rec.step("Read the whole page (full-page screenshot)",
+             "no word 'demo', 'prepared' or 'replay' outside the toggle label; no provider or model name "
+             "(deepseek, anthropic, openai, claude, mock, a model id, 'model:'; #303); the trace and footer use live "
+             "wording",
+             not found and not named and "How this answer was built" in trace,
+             f"tell words={found}; provider names={named}; trace label={trace.split(chr(10))[-1][:80]!r}")
+    lines = open_trace(page)
+    names_in_trace = provider_words(" | ".join(lines), data)
+    rec.step("Open the trace (#303)", "every step line, the plan line too, names no provider or model",
+             bool(lines) and not names_in_trace, f"lines={len(lines)}; names={names_in_trace}; " + " / ".join(lines)[:300])
+    meta = page.locator(f".st-key-cee-answer-meta-{DEMO_TRAP_Q}").inner_text().strip()
+    shape = re.fullmatch(r"Query #(\d+) \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| "
+                         r"LLM called: True", meta)   # #303: no model field
+    feedback_before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
+    sent = ""
+    if shape:
+        send_feedback(page, "Helpful", "verify-cee demo")
+        body = page.locator("body").inner_text()
+        sent = f"Feedback saved for query #{shape.group(1)}." if f"Feedback saved for query #{shape.group(1)}." in body             else ""
+    feedback_after = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
+    rec.step("Read the footer and send feedback", "live's footer fields (Query #, firms, filters, passages, LLM "
+             "called; no model field, #303) and live's feedback answer; no feedback row written",
+             bool(shape) and bool(sent) and feedback_after == feedback_before,
+             f"footer={meta[:140]!r}; message={sent!r}; query_feedback rows {feedback_before} -> {feedback_after}")
+    page.locator(".st-key-cee-demo-answer").first.scroll_into_view_if_needed()
+    body = page.locator("body").inner_text()
+    rec.step(f"Read the {DEMO_TRAP_Q} trap answer (Merrill only)",
+             "the caveat 'GWIM is not Merrill' is shown and the answer opens on Merrill",
+             "GWIM is not Merrill" in body and fx[DEMO_TRAP_Q]["answer_md"].startswith("Merrill"),
+             next((ln for ln in body.splitlines() if "GWIM is not Merrill" in ln), "")[:160])
+    seen = demo_type(page, DEMO_TYPED_Q)
+    rec.step(f"Type '{DEMO_TYPED_Q}' in the Question box (screenshot before Enter, #303)",
+             "the typed text in the box; the list shows only matching questions; no 'Add:' text anywhere",
+             seen["value"] == DEMO_TYPED_Q and not seen["add"] and not any(s.startswith("Add:") for s in seen["shown"]),
+             f"value={seen['value']!r}; options shown={seen['shown']}; 'Add:' visible={seen['add']}")
+    demo_enter(page, mark=True)   # Enter on typed text runs Ask at once (#301)
+    took = demo_wait_done(page, DEMO_DECLINE_Q)
+    heads = page.locator(".cee-behavior h2")
+    heading = heads.first.inner_text() if heads.count() else ""
+    paras = page.locator(".st-key-cee-demo-answer p")
+    first = paras.first.inner_text() if paras.count() else ""
+    page.locator(".cee-behavior").first.scroll_into_view_if_needed()
+    rec.step(f"Press Enter on '{DEMO_TYPED_Q}' (not a listed question; no Ask click)",
+             f"matched to {DEMO_DECLINE_Q}: 'Not in the corpus', the answer opens by saying the standalone figure is "
+             f"not reported; <= {DEMO_MAX_S:g} s",
+             heading == "Not in the corpus" and " not " in first and took <= DEMO_MAX_S,
+             f"heading={heading!r}; {took:.2f} s; first sentence: {first[:160]}")
+    seen = demo_type(page, DEMO_NO_MATCH_Q)
+    rec.step(f"Type '{DEMO_NO_MATCH_Q}' (matches no listed question; screenshot before Enter, #303)",
+             "the typed text in the box, no list and no 'Add:' text",
+             seen["value"] == DEMO_NO_MATCH_Q and not seen["add"] and not seen["shown"],
+             f"value={seen['value']!r}; options shown={seen['shown']}; 'Add:' visible={seen['add']}")
+    demo_enter(page)
+    wait_for_text(page, ["No stored document matches this question"], "the no-evidence result")
+    heads = page.locator(".cee-behavior h2")
+    heading = heads.first.inner_text() if heads.count() else ""
+    found = demo_tells(page, data)
+    named = page_provider_words(page, data)
+    rec.step("Press Enter: the question matches none", "the live 'No evidence' result, no demo wording and no "
+             "provider or model name", heading == "No evidence" and not found and not named,
+             f"heading={heading!r}; tell words={found}; provider names={named}")
+    page.locator(".st-key-cee-demo").get_by_text("Demo", exact=True).click()
+    wait_for_text(page, [DEMO_EMPTY], "the live Ask page")
+    page.wait_for_function("() => !document.querySelector('.st-key-demo_question')", timeout=RENDER_TIMEOUT_S * 1000)
+    live = page.locator("[data-testid='stMain']").get_by_role("textbox", name="Question").count() == 1
+    rec.step("Switch the Demo toggle off", "the live Ask page: the plain Question text box, no combo box", live,
+             f"plain text box={live}")
+    rows_after = query_log_count()
+    rec.step("Count query_log rows", "no new row: demo mode never ran the answer flow",
+             rows_after == rows_before, f"before={rows_before}, after={rows_after}")
+
+DRIVERS = {"ask-answer": feature_ask_answer, "ask-layout": feature_ask_layout, "ask-progress": feature_ask_progress,
            "open-citation": feature_open_citation,
            "gap-path": feature_gap_path, "invalid-chunk": feature_invalid_chunk,
            "download-document": feature_download_document, "coverage": feature_coverage,
            "filters": feature_filters, "feedback": feature_feedback,
-           "search-mode": feature_search_mode, "architecture-page": feature_architecture_page,
+           "search-mode": feature_search_mode, "architecture-page": feature_architecture_page, "ask-demo": feature_ask_demo,
            "ask-stop-retry": feature_ask_stop_retry}
 
 

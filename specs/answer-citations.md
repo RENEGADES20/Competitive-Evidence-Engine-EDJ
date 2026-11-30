@@ -112,6 +112,21 @@ and the reduce step (below) writes the answer from it. The eval maps unless `--l
   makes the cell `failed` (a failed batch next to a fact adds the flag `batch_failed`). The merged cells have
   the per-firm shape, so the matrix and the reduce input are unchanged. Prompt `extract-v1.2` (#272: the pool
   passages line; otherwise `extract-v1.1`).
+  **#283 shared prefix: off by default, not adopted** (TL ruling, PR #286: adjudicated 23/30 < 24, latency
+  acceptance unmet, cell regressions; `docs/results/w13-prefix-cache.md`). `MAP_PREFIX=off` (default) sends the
+  request above unchanged (byte-identical to #272, per-cell enum schema, `extract-v1.2`). Only with
+  `MAP_PREFIX=firm` (`extract-v1.3`): when the firm call's message is at most
+  `MAP_PREFIX_TOKENS` (default 150000), every cell call of that firm sends it unchanged as the start of its message
+  (every sub-question of the firm, incl. cells with nothing citable, and the passages grouped by sub-question),
+  then the cell's own part: "Answer in this call: sub-question <id> only", and the pool passages listed under a
+  sibling that it may also cite. Such calls are not batched; a firm over the ceiling keeps the per-cell layout
+  above. The tool schema is the same for every map call (no enum of cell ids), so system prompt, tool and firm
+  block form one byte-identical prefix for DeepSeek's cache. The cell's citable set is unchanged and code still
+  rejects any other chunk id (`unmatched_citation`); an output cell for another sub-question of the question is
+  dropped (flag `foreign_cell`), one with an id of no sub-question likewise (`unknown_cell`), and a derivation
+  whose inputs name a cell outside the call is dropped (`unknown_ref`). On DeepSeek one leader call per firm runs
+  first; the firm's other calls start when its first streamed chunk arrives (`MAP_PREFIX_GATE=first_chunk`) or
+  when it ends (`done`), plus `MAP_PREFIX_WAIT_S`; the map request version ends in `-pf<ceiling>`.
   `extract-v1.1` (#247 added one rule-3 sentence: the asked quantity for periods other than
   those asked is a fact for the periods it covers, never `different_quantity`); tool `submit_extraction`, strict on anthropic / openai / deepseek (every property
   required, no extra properties, `""` for none, `minItems` only on Anthropic; DeepSeek strict mode
@@ -203,6 +218,54 @@ and the reduce step (below) writes the answer from it. The eval maps unless `--l
 - Reduce effort `off` with streaming has a 64000-token cap (`ds-strict-2-reduce-off-c64000-s1`): the whole
   answer is output. `REDUCE_PROMPT` = `v5.2` | `v5.3`; v5.3 adds "state each fact once ... every cell that
   holds a fact keeps at least one claim of its own". The version and system text join the reduce cache key.
+
+#292 (plans/0292-reduce-synthesis.md, results `docs/results/w13-reduce-synthesis.md`): **prompt v7, a direct
+answer plus a short cited synthesis.** `REDUCE_PROMPT` = `v5.2` | `v5.3` | `v7`.
+- Form, decided by code (`reduce.list_form(aspects, query, version)`, also read by the Ask page for the streamed
+  and the final answer): list when the question has its own window, or, under v5.2 / v5.3, any recency aspect,
+  or, under v7, only recency aspects. A list-form question under v7 is answered by v5.2 exactly (prompt, message,
+  mock, version label `v5.2`, cache key). Otherwise synthesis form, prompt v7: claim 1 answers the question
+  directly; then 2-4 synthesis sentences (comparison, pattern, tension or gap), never a restatement item by item;
+  one claim = one sentence and it may cite several cells; every cell holding a fact is cited by some sentence
+  (more sentences only for that); asked figures are kept (one sentence per firm at most for a series); no
+  why-lines. The message drops the why-line notes and the `context` / `related` lines.
+- Checks in the synthesis form: a claim whose part_id is an aspect id covers each cell of that aspect whose
+  counting-item or derivation-input chunk it cites (`part_coverage` state `aspect`); a computation claim with the
+  aspect id counts (a code computability claim goes after the aspect's last claim); `dedupe_claims` never removes
+  claim 1; an aspect-id claim citing only chunks of adjacent-only cells gets `claim_from_adjacent`; why-lines are
+  removed (`why_line_removed`), the why-line check and the newest-first re-sort do not run. Citation,
+  outside-matrix, number, date, normative, comparison, gap and caveat checks are unchanged.
+- The mock in the synthesis form: claim 1 "In short: <first holding item>." (part_id its aspect), then per
+  non-proxy, non-comparison aspect one sentence joining the first item of every holding cell (part_id the
+  aspect), skipped when it cites the same chunks as claim 1; derived cells, comparison claims and adjacent items
+  as in v5.2.
+
+#292 v8 (plan "v8 amendment"): **prompt v8, a brief answer.** `REDUCE_PROMPT` also takes `v8` (a synthesis version,
+same form rule). Claim 1 answers the question directly and must cite; at most 5 short sentences (aim <= 35 words),
+no lists inside a sentence, the most important evidence only (the evidence list under the answer shows every item);
+one comparison sentence per comparison aspect; no why-lines. Code, v8 only: a holding cell the answer does not cite
+gets no part gap (`part_coverage` state `evidence_list`); empty cells and code gaps keep theirs; computability
+statements go to the Computability box (see "Computation claims"); other checks as v7. The mock writes claim 1, the
+comparison claims, then one sentence per further aspect, at most 5. **Default from #292 to #297: v8** (it passed the plan
+rule at reduce effort `low` on 4 questions; effort `off` failed Q24, see the results doc). **Default since #297: v5.2
+again** (v8 at off scored 14/30 in #295, v9 at low 19/30 in #297, both below v5.2's 24/30).
+
+#297 (plans/0297-reduce-v9.md, results `docs/results/w13-reduce-v9.md`): **prompt v9, length follows the question.**
+`REDUCE_PROMPT` also takes `v9` (a synthesis version, same form rule; list form keeps v5.2). Claim 1 answers directly
+and must cite; then exactly what the question asks: a single fact 1-3 sentences; "for each firm" / "by quarter" /
+list one cited sentence per asked item; a comparison one sentence per firm plus the comparison sentence; "what do we
+know / how" the main points. No sentence cap; evidence the question did not ask for is not restated. Kept from v8:
+the Computability box, no why-lines. Back from v7: future positions attributed and dated, no own forecast; trade
+press attributed; the advisor-pay wording. New: newest period unless a series is asked; a figure keeps its item's
+label; each firm's metric definition alongside its figures; a non-reporting firm is said not to report, never zero
+or a near-neighbour metric; source kinds and deployed vs intended kept apart when the question separates them.
+Code, v9 only (`validate.asked_cell`): a cell is *asked* when it holds a fact or an accepted derivation, its aspect is
+not comparison and not proxy, and its role is named, all or research, or competitor with the firm in the aspect's
+`asked_firms`. An asked cell no sentence covers (by cell id, or an aspect-id sentence citing its chunks) gets a
+`part_gap`; any other holding cell is covered by the evidence list (`evidence_list`, as v8). The check is on
+citations, not on what the sentence says (a sentence citing a series may state one quarter). The mock writes claim 1,
+the comparison claims, then one sentence per asked cell, with no cap. **Gate 3: 19/30 blind and text-only, below
+24/30, so v9 stays behind `REDUCE_PROMPT` and the default is v5.2** (`docs/results/w13-reduce-v9.md`).
 
 #277 (plans/0277-stop-retry.md): **Stop and Retry on the Ask page.**
 - Cancel token (`cee.answer.cancel`): `ask(..., token=...)` makes it active in a context variable; every model call
@@ -361,7 +424,10 @@ First version (prompt v5.1):
   or not, why, the inputs, each population source quoted, dated when an input falls in another quarter
   than the source's `valid_from`). One claim per firm must cite both inputs and the sources; missing ->
   code adds it before the citation check: `COMPUTED` / `NOT_COMPUTED` (standard wording), flag
-  `code_computability`.
+  `code_computability`. #292 v8 (`REDUCE_PROMPT=v8`, brief form): the statement is not a claim; code writes one
+  per derivation proposal into `Answer.computations` (always, also when a model sentence states the verdict),
+  citation / number / date checked like a claim, drawn as a "Computability" box next to the caveats with
+  footnotes into the evidence list.
 - **Basis breaks**: `matrix.basis_breaks` flags a holding cell of a series / registered-metric fact
   aspect whose items cover more than one (scope, population); the caveat `BASIS_BREAK` lists each basis
   with its periods and is inserted by code; the input tells the reduce to keep the bases apart.

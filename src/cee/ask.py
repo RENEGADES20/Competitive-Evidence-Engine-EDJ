@@ -52,7 +52,8 @@ def union_hits(hits: list[Hit], matrix) -> list[Hit]:
 
 
 Progress = Callable[[str, str, str], None]
-# #272: on_event(kind, data) for the progressive Ask page: ("plan", {"text", "plan"}) once the plan is made,
+# #272: on_event(kind, data) for the progressive Ask page: ("plan", {"text", "plan", "query"}) once the plan is made
+# (#291: the resolved query, for the answer's list form while it streams),
 # ("evidence", {"call", "lines"}) as each map call lands (lines: evidence_lines), in the calling thread.
 # #275: ("claim", {"n", "claim", "hits"}) for each reduce claim that passed the per-claim checks
 # (reduce.check_item) while the reduce streams, before the final answer; adjacent items are not sent early.
@@ -147,7 +148,7 @@ def ask(question: str, provider: str | None = None, log: bool = True,
             state["plan"] = plan
             t.report("decompose", "done", plan_text(plan))
             if on_event is not None:
-                on_event("plan", {"text": plan_text(plan), "plan": plan})
+                on_event("plan", {"text": plan_text(plan), "plan": plan, "query": query})
             cancel.check()
             searching = f"Searching {_n(len(plan.subquestions), 'sub-question')}"
             with t.stage("search", searching):
@@ -313,8 +314,8 @@ def extract_running(plan: Plan) -> str:
 def map_text(matrix, provider: str) -> str:
     """The extract stage's trace line (#246, #248): round-1 calls, cells, labels, behavior by code."""
     first = [c for c in matrix.calls if c["round"] == 1 and not c.get("skipped")]
-    who = ("mock, no model call" if provider == "mock"
-           else f"{provider}, {_n(len(first), 'call')}" + (" in parallel" if len(first) > 1 else ""))
+    who = ("no model call" if provider == "mock"   # #303: no provider name on the page
+           else _n(len(first), "call") + (" in parallel" if len(first) > 1 else ""))
     labels = matrix.counts()["labels"]
     order = ("fact", "derived", "not_disclosed", "not_found", "different_quantity", "failed")
     shown = ", ".join(f"{labels[k]} {k.replace('_', ' ')}" for k in order if labels.get(k))
@@ -331,7 +332,7 @@ def research_text(matrix, provider: str) -> tuple[str, str]:
         return "skipped", "Re-search: every sub-question has evidence; nothing re-searched"
     found = sum(bool(r.get("hits")) for r in matrix.research)
     remaps = [c for c in matrix.calls if c["round"] == 2 and not c.get("skipped")]
-    who = "mock, no model call" if provider == "mock" else f"{provider}, {_n(len(remaps), 'call')}"
+    who = "no model call" if provider == "mock" else _n(len(remaps), "call")   # #303
     return "done", (f"{RESEARCH_RUNNING}: {len(matrix.research)} re-searched, {found} with new passages, "
                     f"{_n(len(remaps), 're-extraction')} ({who})")
 
@@ -425,12 +426,12 @@ def answer_for(question: str, query: Query, hits: list[Hit], provider: str,
     if matrix is not None:
         return _reduce_for(question, query, hits, provider, raw, t, plan, matrix, info, on_event, cache, attempt)
     if raw is None:
-        with t.stage("synthesize", f"Writing the answer ({provider}, one legacy call)"):
+        with t.stage("synthesize", "Writing the answer (one legacy call)"):
             raw = generate(question, hits, provider, plan=plan, window=answer_window(query))
         if info is not None:   # #248: the legacy call's usage and completion time, for the cost
             info.update(usage=raw.usage, finished_at=dt.datetime.now().astimezone().isoformat(), provider=provider,
                         model=model_name(provider) if provider != "mock" else "mock")
-        t.report("synthesize", "done", f"Writing the answer ({provider}, one legacy call): "
+        t.report("synthesize", "done", f"Writing the answer (one legacy call): "
                                        f"{_n(len(raw.claims) + len(raw.adjacent), 'claim')}")
     else:
         t.report("synthesize", "skipped", "Reusing the saved model output: no model call")
@@ -485,7 +486,7 @@ def _reduce_for(question, query, hits, provider, raw, t, plan, matrix, info, on_
                                           f"({matrix.behavior or 'incomplete'})")
     elif raw is None:
         try:
-            with t.stage("synthesize", f"{REDUCE_RUNNING} ({provider}, one call)"):
+            with t.stage("synthesize", f"{REDUCE_RUNNING} (one call)"):   # #303: no provider name on the page
                 if provider == "mock":
                     raw = R.raw_answer(matrix, query, provider, on_item=early)
                 else:
@@ -499,7 +500,7 @@ def _reduce_for(question, query, hits, provider, raw, t, plan, matrix, info, on_
                              usage=getattr(e, "usage", None), finished_at=dt.datetime.now().astimezone().isoformat(),
                              **rinfo)
             raise
-        t.report("synthesize", "done", f"{REDUCE_RUNNING} ({provider}, one call): "
+        t.report("synthesize", "done", f"{REDUCE_RUNNING} (one call): "
                                        f"{_n(len(raw.claims) + len(raw.adjacent), 'claim')}")
     else:
         t.report("synthesize", "skipped", "Reusing the saved model output: no model call")
@@ -551,7 +552,7 @@ def plan_text(plan: Plan) -> str:
     """The plan stage's trace line: who planned, how many calls, the parts (#214)."""
     if plan.source == "rules":
         return f"Decomposing the question (rules, no model call): {describe_plan(plan)}"
-    head = f"Decomposing the question ({plan.provider}, one call)"
+    head = "Decomposing the question (one call)"   # #303: the page names no provider or model
     if plan.source == "fallback":
         return f"{head}: output not usable ({(plan.error or '')[:120]}), using the rule plan: {describe_plan(plan)}"
     fixes = f" ({_n(len(plan.corrections), 'correction')} by code)" if plan.corrections else ""
@@ -583,8 +584,8 @@ def model_name(provider: str) -> str:
 def log_filters(r: Result) -> dict:
     """What query_log.filters stores: the resolved query, the plan (#214, ADR-020) and the LLM
     calls of the question. llm_calls counts paid provider calls (anthropic / openai / deepseek): the rule plan
-    and the mock answer are 0, so a mock row reads 0 / 0 although the trace names the mock's
-    answer step "(mock, one call)"."""
+    and the mock answer are 0, so a mock row reads 0 / 0 although the trace says the mock's
+    answer step is "(one call)"."""
     plan = r.plan or rules_plan(r.query)
     m = r.matrix
     made = [c for c in (m.calls if m is not None else []) if not c.get("skipped") and not c.get("cached")

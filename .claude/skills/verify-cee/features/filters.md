@@ -11,6 +11,8 @@ are stored with the query in `query_log.filters`.
 - `filter-dates`: date range, both ends inclusive; documents dated only by download are left out.
 - `filter-keywords`: comma-separated; every keyword must appear in the passage.
 - `filter-log`: the meta line and `query_log.filters` show the filters.
+- `search-mode`: above the filters, the **Search mode** switch (Exact match / Smart search). On `main` it is
+  locked on Exact match and says Smart search runs on the `exp/hybrid` branch.
 
 ## How to get to it (user POV)
 
@@ -20,6 +22,8 @@ are stored with the query in `query_log.filters`.
 
 Preconditions: baseline.
 
+- **Search mode.** The sidebar shows **Search mode** with Exact match and Smart search; on `main` both
+  options are disabled and the caption names the `exp/hybrid` branch.
 - **Set.** In the sidebar pick `RJF` in Firms, type `2026-01-01 – 2026-06-30` in Date range
   and press Enter, type `advisor` in Keywords and press Enter.
 - **Ask.** "What do the firms say about advisor recruiting?" (names no firm). Wait for "LLM called:".

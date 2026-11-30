@@ -57,11 +57,13 @@ user-facing feature, how a user reaches it, how the script drives it, what prove
 | ID | Proves |
 |---|---|
 | `ask-answer` | A question returns an answer with citation links; the query is logged |
+| `ask-layout` | The answer sits above the evidence, footnotes reach their cards, a page switch keeps both |
 | `open-citation` | A citation opens the stored passage, and it matches the database |
 | `gap-path` | A question with no stored evidence says so, with no invented citation |
 | `invalid-chunk` | An unknown chunk ID shows a clear error |
 | `coverage` | The Coverage page shows per-firm, per-type counts and dates that match the database |
 | `download-document` | The stored document downloads with the right sha256 |
+| `ask-demo` | Demo mode replays plan, evidence and a cited answer for one of the 30 questions in 5 s or less, with no model call and no visible sign but the bottom-left toggle |
 | `architecture-page` | The Architecture page draws every module; hover and Tab focus show each explanation |
 
 ## Reading the result
