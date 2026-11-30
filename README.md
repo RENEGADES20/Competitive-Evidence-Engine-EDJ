@@ -258,7 +258,8 @@ Everything else (the answer flow, filters, citations, demo mode) is the same.
    ```
 2. In `.env` set `CEE_VECTORS=on`. Optional: `RETRIEVAL_MODE=hybrid-norerank` makes Smart search
    the default pick (leave `fts` to start on Exact match).
-3. Load the vectors. Either restore the snapshot that already holds them,
+3. Load the vectors (with `CEE_VECTORS=on` already saved in `.env`: the restore script adds the
+   vector table only then). Either restore the snapshot that already holds them,
    `corpus-2026-11-19-vectors.dump` (shared in the same place as the corpus dump; copy it into
    `snapshots/` first; a few minutes):
    ```powershell
