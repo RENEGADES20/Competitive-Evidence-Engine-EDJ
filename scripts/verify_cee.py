@@ -1396,27 +1396,40 @@ def feature_ask_demo(page, base, rec, ctx):
              "no word 'demo', 'prepared' or 'replay' outside the toggle label; the trace and footer use live wording",
              not found and "How this answer was built" in trace,
              f"tell words={found}; trace label={trace.split(chr(10))[-1][:80]!r}")
+    meta = page.locator(f".st-key-cee-answer-meta-{DEMO_TRAP_Q}").inner_text().strip()
+    shape = re.fullmatch(r"Query #(\d+) \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| model: deepseek \| "
+                         r"LLM called: True", meta)
+    feedback_before = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
+    sent = ""
+    if shape:
+        send_feedback(page, "Helpful", "verify-cee demo")
+        body = page.locator("body").inner_text()
+        sent = f"Feedback saved for query #{shape.group(1)}." if f"Feedback saved for query #{shape.group(1)}." in body             else ""
+    feedback_after = int(psql(VERIFY_DB, "SELECT count(*) FROM query_feedback").strip() or 0)
+    rec.step("Read the footer and send feedback", "live's footer fields (Query #, firms, filters, passages, model: "
+             "deepseek, LLM called) and live's feedback answer; no feedback row written",
+             bool(shape) and bool(sent) and feedback_after == feedback_before,
+             f"footer={meta[:140]!r}; message={sent!r}; query_feedback rows {feedback_before} -> {feedback_after}")
     page.locator(".st-key-cee-demo-answer").first.scroll_into_view_if_needed()
     body = page.locator("body").inner_text()
     rec.step(f"Read the {DEMO_TRAP_Q} trap answer (Merrill only)",
              "the caveat 'GWIM is not Merrill' is shown and the answer opens on Merrill",
              "GWIM is not Merrill" in body and fx[DEMO_TRAP_Q]["answer_md"].startswith("Merrill"),
              next((ln for ln in body.splitlines() if "GWIM is not Merrill" in ln), "")[:160])
-    demo_choose(page, DEMO_TYPED_Q, typed=True)
-    demo_click_ask(page)
+    page.evaluate("() => { window.__ceeT0 = performance.now(); }")
+    demo_choose(page, DEMO_TYPED_Q, typed=True)   # committing typed text runs Ask at once (#301)
     took = demo_wait_done(page, DEMO_DECLINE_Q)
     heads = page.locator(".cee-behavior h2")
     heading = heads.first.inner_text() if heads.count() else ""
     paras = page.locator(".st-key-cee-demo-answer p")
     first = paras.first.inner_text() if paras.count() else ""
     page.locator(".cee-behavior").first.scroll_into_view_if_needed()
-    rec.step(f"Type '{DEMO_TYPED_Q}' (not a listed question), keep it as typed and click Ask",
+    rec.step(f"Type '{DEMO_TYPED_Q}' (not a listed question) and keep it as typed (no Ask click)",
              f"matched to {DEMO_DECLINE_Q}: 'Not in the corpus', the answer opens by saying the standalone figure is "
              f"not reported; <= {DEMO_MAX_S:g} s",
              heading == "Not in the corpus" and " not " in first and took <= DEMO_MAX_S,
              f"heading={heading!r}; {took:.2f} s; first sentence: {first[:160]}")
     demo_choose(page, DEMO_NO_MATCH_Q, typed=True)
-    page.get_by_role("button", name="Ask").click()
     wait_for_text(page, ["No stored document matches this question"], "the no-evidence result")
     heads = page.locator(".cee-behavior h2")
     heading = heads.first.inner_text() if heads.count() else ""

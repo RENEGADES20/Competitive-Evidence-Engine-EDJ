@@ -149,6 +149,16 @@ def word_count(answer_md: str) -> int:
     return sum(1 for w in body.split() if re.search(r"[A-Za-z0-9]", w))
 
 
+LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+URL_RE = re.compile(r"https?://\S+")
+
+
+def strip_links(answer_md: str) -> str:
+    """#301: a markdown link the writer copied from a passage keeps its text and loses its URL. Ground rule 2: an
+    answer cites stored documents by card ([n] -> chunk), never by a web address; live answers show none."""
+    return LINK_RE.sub(r"\1", answer_md or "")
+
+
 def tells(text: str, allowed=()) -> list[str]:
     """#301: each demo / prepared / replay word in text, after removing the allowed data strings (copied verbatim
     from a source, e.g. the W12 planner's own aspect wording)."""
@@ -234,37 +244,63 @@ def answer_body(entry: dict) -> None:
 
 
 def footer_firms(entry: dict) -> str:
-    """The question's firms as the resolve stage names them (the live footer's firm list)."""
+    """The question's firms as the live footer lists them (ask_page.footer_firms over the W12 run's query: covered
+    firms, then "(no documents)" and "(on the theme)" ones); the builder stores it."""
+    if entry.get("footer_firms"):
+        return entry["footer_firms"]
     first = next((s.get("text", "") for s in entry.get("stages") or [] if s.get("stage") == "resolve"), "")
     return first.split("firms ", 1)[1] if "firms " in first else "none"
 
 
-def footer(entry: dict, fixture: dict | None = None, seconds: float | None = None) -> None:
-    """The meta line under the answer, in the live footer's shape (#301: no demo wording, no question id). Its
-    container key (cee-answer-meta-Qn) tells the verify driver which answer finished; it is not visible text."""
+def next_query_id() -> int | None:
+    """#301: the number live would give this question's query_log row (the next query_id), read only: nothing is
+    written. None without a database."""
+    try:
+        from cee.db import connect
+        with connect() as conn:
+            row = conn.execute("SELECT coalesce(max(query_id), 0) + 1 AS n FROM query_log").fetchone()
+        return int(row["n"])
+    except Exception:   # no database (tests): the footer then numbers the question from its id
+        return None
+
+
+def meta_for(entry: dict, filters_text: str = "none") -> dict:
+    """What the footer, the log stage and the feedback form show for one Ask (#301: live's fields)."""
+    n = next_query_id()
+    return {"query_id": n if n is not None else 1000 + int(entry["id"][1:]), "filters": filters_text}
+
+
+def footer(entry: dict, fixture: dict | None = None, meta: dict | None = None) -> None:
+    """The meta line and the feedback form under the answer, exactly live's (ask_page.answer_footer): query number,
+    firms, filters, passages found, model, LLM called. The feedback form looks and acts like live's but writes
+    nothing. The container key (cee-answer-meta-Qn) tells the verify driver which answer finished; it is not text."""
     import streamlit as st
-    passages = entry.get("passages")
+
+    from cee.app.views.ask_page import feedback_form
+    fx, meta = fixture or {}, meta or meta_for(entry)
     with st.container(key=f"cee-answer-meta-{entry['id']}"):
-        st.markdown(f'<div class="cee-meta">firms: {escape(footer_firms(entry))} | '
-                    + (f"{passages} passages found | " if passages else "")
-                    + f'{len(entry.get("cards") or [])} evidence cards</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="cee-meta">Query #{meta["query_id"]} | firms: {escape(footer_firms(entry))} | '
+                    f'filters: {escape(meta.get("filters") or "none")} | {entry.get("passages") or 0} passages found | '
+                    f'model: {escape(str(fx.get("provider") or "deepseek"))} | LLM called: True</div>',
+                    unsafe_allow_html=True)
+    feedback_form(meta["query_id"], save=lambda *a: "saved")
 
 
-def show(entry: dict, fixture: dict | None = None, seconds: float | None = None) -> None:
-    """A replayed answer on a later rerun: answer, boxes, evidence list and footer. No waiting, no call."""
-    if entry.get("plan_text"):
-        import streamlit as st
-        st.markdown(f"**{PLAN_HEADING}:** {escape(entry['plan_text'])}", unsafe_allow_html=True)
+def show(entry: dict, fixture: dict | None = None, meta: dict | None = None) -> None:
+    """An answer on a later rerun, as live redraws one (ask_page.show_answer): answer, boxes, evidence list, footer
+    and feedback. No waiting, no call."""
     answer_body(entry)
     evidence_list(entry)
-    footer(entry, fixture, seconds)
+    footer(entry, fixture, meta)
 
 
-def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
+def replay(entry: dict, fixture: dict | None = None, sleep=None, meta: dict | None = None) -> float:
     """Draw the prepared run in the slots the live flow uses: progress bar and step trace, the plan, the evidence
     cards one by one (during the extract stage), then the answer above them and the full evidence list. Returns the
-    seconds from start to the full answer. `sleep` is injectable (default: _sleep, which tests may patch)."""
+    seconds from start to the full answer. `sleep` is injectable (default: _sleep, which tests may patch); `meta`
+    (meta_for) gives the query number the log line, footer and feedback form show, as live's."""
     sleep = sleep or _sleep
+    meta = meta or meta_for(entry)
     import streamlit as st
 
     from cee.app import components as ui
@@ -282,6 +318,7 @@ def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
     steps: dict[str, tuple[str, str]] = {}
     total = len(stages) or 1
     for i, s in enumerate(stages):
+        done_text = f'{s["text"]}: query #{meta["query_id"]}' if s["stage"] == "log" else s["text"]   # as live
         steps[s["stage"]] = ("running", s["text"])
         bar.progress(min(1.0, i / total), text=s["text"])
         ui.trace_lines(list(steps.values()), slot)
@@ -293,7 +330,7 @@ def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
                 _draw_cards(evidence, cards[:k + 1], k)
         else:
             sleep(wait)
-        steps[s["stage"]] = ("done", s["text"])
+        steps[s["stage"]] = ("done", done_text)
         if s["stage"] == "decompose" and entry.get("plan_text"):
             plan_slot.markdown(f"**{PLAN_HEADING}:** {escape(entry['plan_text'])}", unsafe_allow_html=True)
         if s["stage"] == "synthesize":   # the answer shows once, above the evidence (live layout, #291)
@@ -311,5 +348,5 @@ def replay(entry: dict, fixture: dict | None = None, sleep=None) -> float:
     took = time.perf_counter() - start
     box.update(label=f"How this answer was built: {len(steps)} steps in {took:.1f} s",
                state="complete", expanded=False)
-    footer(entry, fixture, took)
+    footer(entry, fixture, meta)
     return took

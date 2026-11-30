@@ -115,6 +115,26 @@ PROMPT_FIXES["demo-3"] = PROMPT_FIXES["demo-2"].replace(
   each; with one card, name that one document and firm.
 - Do not use the words "demo", "prepared" or "replay" in the answer.
 """)
+# demo-4 (#301, after demo-3 left 25/30 over the cap at 239-308 words): the demo-3 rules with a firmer length and
+# fewer bullets.
+PROMPT_FIXES["demo-4"] = PROMPT_FIXES["demo-3"].replace(
+    "about 150-220 words in total, never more than 240", "about 140-190 words in total, never more than 210").replace(
+    """  bullets (one line each, the sharpest points only, not every card), then a brief "### Caveats and gaps" of two or
+  three short bullets. Cut whatever does not change the answer.""",
+    """  bullets (at most four bullets, one line each, the sharpest points only, not every card), then a brief
+  "### Caveats and gaps" of at most two one-sentence bullets. Cut whatever does not change the answer. Count the words
+  before you finish; if over 190, cut a bullet.""")
+assert PROMPT_FIXES["demo-4"] != PROMPT_FIXES["demo-3"] and "at most four bullets" in PROMPT_FIXES["demo-4"]
+# demo-5 (#301 review re-runs, Q18, Q20, Q27): the demo-4 rules plus what the Sonnet spot-check found.
+PROMPT_FIXES["demo-5"] = PROMPT_FIXES["demo-4"] + """\
+- In trade press, a sentence about "the firm" or "firm executives" that follows a sentence naming another firm is about
+  that other firm. Use a passage sentence only when it names the firm you attribute it to; otherwise use the Evidence
+  line only. Date a change by the date the card gives for it.
+- Name the source of every view: write "McKinsey says", "Raymond James's 10-K says", never "research", "regulation",
+  "filings" or "the industry" when it rests on one source.
+- Never say the documents lack something (e.g. "none uses X", "no sample sizes") if any card's evidence or passage
+  shows it; describe only what the cards show.
+"""
 PIPELINE_PROVIDER = "deepseek"   # the W12 run's planner/map/reduce provider; the trace names it as live does (#301)
 
 # ---------- inputs ----------
@@ -289,6 +309,8 @@ def entry_problems(entry: dict) -> list[str]:
         out.append(f"bad citations {bad}")
     if nums:
         out.append(f"numbers not in the cards {nums}")
+    if R.URL_RE.search(entry.get("answer_md", "")):
+        out.append("a web address in the answer")
     if words > R.MAX_WORDS:
         out.append(f"{words} words, over {R.MAX_WORDS}")
     found = R.fixture_tells(entry) + R.tells(entry.get("answer_md", ""), [entry.get("text", "")])
@@ -388,6 +410,9 @@ def build(provider: str, only: list[str] | None, prompt: str, max_calls: int, ou
                  # #301: the W12 planner's aspect wording, verbatim (the only allowance of the tell-word check)
                  "aspects": [a["text"] for a in q["plan"].get("aspects") or []],
                  "passages": q.get("passages") or 0,
+                 # #301: the live footer's firm list for the W12 query (ask_page.footer_firms)
+                 "footer_firms": ", ".join([*q.get("entities", []), *(f"{f} (no documents)" for f in q.get("unmapped", [])),
+                                            *(f"{f} (on the theme)" for f in q.get("theme_peers", []))]) or "none",
                  "caveats": list(m.get("caveats") or []),
                  "gaps": [{"what": g.get("what", ""), "suggested_source": g.get("suggested_source", "")}
                           for g in m.get("gaps") or []]}
@@ -445,6 +470,7 @@ def build(provider: str, only: list[str] | None, prompt: str, max_calls: int, ou
             print("FAILED " + f)
         raise SystemExit("Some calls failed; their requests are saved; the fixture was not written")
     for entry in entries:
+        entry["answer_md"] = R.strip_links(entry["answer_md"])   # no web address in an answer (ground rule 2)
         for s in entry["stages"]:
             if s["stage"] == "check":
                 s["text"] = check_text(entry)
@@ -454,7 +480,8 @@ def build(provider: str, only: list[str] | None, prompt: str, max_calls: int, ou
     fixture = {"version": 1, "snapshot": "corpus-2026-11-19",
                "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "source_run": "docs/results/w12-latency/b-fts (W12 fts, DeepSeek map-reduce)",
-               "model": MODEL if provider == "anthropic" else "mock", "questions": entries}
+               "model": MODEL if provider == "anthropic" else "mock", "provider": PIPELINE_PROVIDER,
+               "questions": entries}
     # #301: a flagged build is rejected: it goes next to the raw outputs for review, never over the fixture
     dest = out if not problems else RUN_DIR / f"fixture-rejected-{prompt}.json"
     dest.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

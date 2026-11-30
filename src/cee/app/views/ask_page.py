@@ -528,7 +528,16 @@ def demo_no_match() -> None:
         ui.gap_box(g.what, g.suggested_source, g.flags)
 
 
-def demo_page() -> None:
+def _on_demo_commit() -> None:
+    """#301: typed text committed with Enter (a new option of the combo box) runs Ask at once, so a presenter can type
+    and press Enter. Picking a listed question only fills the box, as live; Ask then runs it."""
+    from cee.app.demo.replay import entries
+    value = (st.session_state.get(DEMO_QUESTION_KEY) or "").strip()
+    if value and value not in {e["text"] for e in entries()}:
+        st.session_state["demo_auto_ask"] = True
+
+
+def demo_page(filters: dict | None = None) -> None:
     """#299/#301: the Ask page in demo mode, identical to live except the question box: one "Question" combo box,
     typeable and with a dropdown of the 30 questions. Ask replays the fixture's result (no call to cee.ask.ask, no
     model, no search). Filters are ignored. The replayed answer is kept in st.session_state["last_answer_demo"], so a
@@ -542,8 +551,9 @@ def demo_page() -> None:
         ui.hero("What is known, and", "where", "it was said.")
         st.caption(ASK_CAPTION)
         question = st.selectbox("Question", [e["text"] for e in by_id.values()], index=None, key=DEMO_QUESTION_KEY,
-                                accept_new_options=True, placeholder=ASK_PLACEHOLDER)
+                                accept_new_options=True, placeholder=ASK_PLACEHOLDER, on_change=_on_demo_commit)
         asked = st.button("Ask", type="primary")
+        asked = bool(st.session_state.pop("demo_auto_ask", False)) or asked
     with right:
         s = ui.corpus_stats()
         ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),
@@ -554,12 +564,13 @@ def demo_page() -> None:
             st.session_state["last_answer_demo"] = None
             demo_no_match()
             return
-        took = demo.replay(entry, fx)
-        st.session_state["last_answer_demo"] = (entry["id"], took)
+        meta = demo.meta_for(entry, filters_text(filters or {}))
+        took = demo.replay(entry, fx, meta=meta)
+        st.session_state["last_answer_demo"] = (entry["id"], took, meta)
         return
     last = st.session_state.get("last_answer_demo")
     if last and last[0] in by_id:
-        demo.show(by_id[last[0]], fx, last[1])
+        demo.show(by_id[last[0]], fx, last[2] if len(last) > 2 else None)
         return
     ui.empty_state(EMPTY_TEXT)
 
@@ -568,7 +579,7 @@ def render() -> None:
     _ticker()
     filters = filters_sidebar()
     if demo_toggle():   # #299: demo mode replays the fixture's answers; live mode below is unchanged
-        demo_page()
+        demo_page(filters)
         return
     run: Run | None = st.session_state.get("ask_run")
     if run is not None and run.status != "running" and run.alive():
@@ -679,9 +690,11 @@ def show_answer(r: Result, filters: dict, evidence: list[dict] | None = None) ->
 RATINGS = {"Helpful": HELPFUL, "Not helpful": NOT_HELPFUL}
 
 
-def feedback_form(query_id: int | None) -> None:
+def feedback_form(query_id: int | None, save=None) -> None:
     """Rating + optional comment, stored against the query (#62). Sending again for the same
-    query replaces the earlier feedback (src/cee/feedback.py)."""
+    query replaces the earlier feedback (src/cee/feedback.py). `save` (#301): demo mode passes one that stores
+    nothing and returns "saved", so the form looks and answers as live's."""
+    save = save or save_feedback
     if query_id is None:
         return
     with st.form(key=f"feedback-{query_id}", border=True):
@@ -693,6 +706,6 @@ def feedback_form(query_id: int | None) -> None:
         if rating is None:
             st.warning("Pick Helpful or Not helpful first.")
         else:
-            how = save_feedback(query_id, RATINGS[rating], comment)
+            how = save(query_id, RATINGS[rating], comment)
             st.success(f"Feedback {how} for query #{query_id}"
                        + (" (replaces the earlier one)." if how == "updated" else "."))

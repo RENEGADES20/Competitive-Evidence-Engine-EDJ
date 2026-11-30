@@ -1,49 +1,66 @@
-# Demo mode: replay prepared answers
+# Demo mode: replay stored answers, with no visible sign but the toggle
 
-With the muted "Demo" toggle on (bottom of the sidebar; on from the start with `?demo=1` or `CEE_DEMO=1`), the Ask
-page answers only the 30 prepared eval questions. A dropdown fills the question box; Ask replays the prepared run in
-the live layout and order: progress bar and step trace, the plan line, the evidence cards one by one, then a
-narrative answer above the evidence whose `[n]` footnotes jump to the cards, with the code's caveat and gap boxes.
-The replay takes 5 s or less. No model is called, nothing is searched and no `query_log` row is written. A question
-that is not prepared gets "... prepared question set only ...". Spec: `specs/ui.md` "Demo mode (#299)".
+With the small, muted "Demo" toggle on (pinned to the window's bottom-left corner; on from the start with `?demo=1` or
+`CEE_DEMO=1`), the Ask page answers only the 30 eval questions, and looks exactly like live mode apart from the toggle
+and the question box. The "Question" box becomes one combo box (same label and place): typeable, with a dropdown of
+the 30 questions. Ask replays the stored run in the live layout and order with live wording: progress bar and step
+trace, the plan line, the evidence cards one by one, then a narrative answer above the evidence whose `[n]` footnotes
+jump to the cards, the code's caveat and gap boxes, live's footer and feedback form (which stores nothing). The replay
+takes 5 s or less. No model is called, nothing is searched and no `query_log` or feedback row is written. A question
+with no close match gets live's "No evidence" result. No visible text says demo, prepared or replay. Spec:
+`specs/ui.md` "Demo mode (#299, #301)".
 
 ## Sub-features
 
-- `demo-toggle`: the toggle sits below the filters, muted (opacity < 1), on with `?demo=1`.
-- `demo-pick`: choosing "Q4 · ..." in the "Prepared question" dropdown puts its text in the question box.
+- `demo-toggle`: the toggle is `position:fixed` in the bottom-left corner (left and bottom gap <= 24 px), muted
+  (opacity < 1), on with `?demo=1`, and stays in the corner with the sidebar collapsed.
+- `demo-combo`: the only question widget is a combo box labelled "Question" (no other text box in the main area);
+  its dropdown lists the questions without ids.
 - `demo-progress`: during the replay the progress bar and the plan line show before any answer; the evidence cards
   ("Evidence so far") land before the answer.
 - `demo-answer`: the final answer's `[n]` links (`.st-key-cee-demo-answer a[href^="#cee-ev-"]`) each have their
   card (`id="cee-ev-n"`); clicking one jumps to it; the card count equals the fixture's.
-- `demo-timing`: Ask to the full answer (the footer "model calls now: 0") in 5 s or less, measured in the browser.
+- `demo-timing`: Ask to the full answer (the footer container `.st-key-cee-answer-meta-Qn` appears) in 5 s or less,
+  measured in the browser.
+- `demo-no-tells`: the whole page's visible text, the toggle label and the fixture's data (question texts, cards, the
+  W12 planner's aspect wording) left out, has no "demo", "prepared" or "replay"; the trace reads "How this answer was
+  built".
 - `demo-trap`: Q4 (trap) keeps to Merrill and shows the "GWIM is not Merrill" caveat; Q30 is "Not in the corpus"
   and opens by saying Merrill's standalone profitability is not reported.
-- `demo-no-match`: an unprepared question gets the polite message and no answer.
-- `demo-off`: toggling Demo off gives the live Ask page; the live flow itself is covered by `ask-progress`.
+- `demo-typed`: typed text that is not a listed question ("Merrill standalone profitability"), kept as typed, is
+  matched (to Q30).
+- `demo-no-match`: an unrelated question gets live's "No evidence" result and no demo wording.
+- `demo-off`: toggling Demo off gives the live Ask page (the plain Question text box); the live flow itself is
+  covered by `ask-progress`.
 - `demo-no-calls`: `query_log` has no new row after the whole feature (the answer flow never ran).
 
 ## How to get to it (user POV)
 
 - Open the app with `?demo=1` (or start it with `scripts/run_demo.ps1` / `scripts/run_demo.sh`), or switch on the
-  "Demo" toggle at the bottom of the sidebar. Pick a question from "Prepared question" and click Ask.
+  "Demo" toggle in the bottom-left corner. Pick a question from the "Question" dropdown and click Ask, or type a
+  question and press Enter (it runs at once).
 
 ## Driving it
 
 Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committed).
 
-- Open `<base>?demo=1`, wait for "Demo mode: a prepared answer is replayed". The toggle (`.st-key-cee-demo`) is
-  checked, its opacity below 1 and its top below the Keywords box (screenshot).
-- Pick Q4 in the dropdown: the box holds Q4's text.
-- Click Ask (the driver stores `performance.now()` just before). As soon as the progress bar and "Plan:" show: no
-  `.cee-behavior` heading yet (screenshot mid-progress). As soon as a `.cee-claim` card shows: "Evidence so far" and
-  still no answer heading (screenshot: evidence before the answer).
-- Wait for "model calls now: 0": the seconds since the click are 5 or less; every footnote link has its card; the
-  card count matches the fixture (screenshot of the answer). Click the first footnote: `:target` is that card.
-- Q4's page shows the caveat "GWIM is not Merrill" (screenshot).
-- Pick Q30, Ask: heading "Not in the corpus", the first paragraph says the figure is not reported, 5 s or less
-  (screenshot: the decline).
-- Type "What is the weather in Paris tomorrow?", Ask: the "prepared question set only" message, no answer heading.
-- Click the toggle off: "No question yet" and no dropdown (the live page).
+- Open `<base>?demo=1`, wait for "No question yet". The toggle (`.st-key-cee-demo`) is checked, its opacity below 1,
+  `position:fixed`, within 24 px of the left and bottom edges (screenshot: toggle bottom-left, sidebar open).
+- Collapse the sidebar: the toggle is still visible in the same corner (screenshot: sidebar collapsed). Expand again.
+- Click the Question box: label "Question", no other text box in the main area, the dropdown open with the first
+  question first and no `Qn` ids (screenshot: the dropdown open). Escape.
+- Type Q4's text and choose it in the list; click Ask (the driver stores `performance.now()` just before). As soon as
+  the progress bar and "Plan:" show: no `.cee-behavior` heading yet (screenshot mid-progress). As soon as a
+  `.cee-claim` card shows: "Evidence so far" and still no answer heading (screenshot: evidence before the answer).
+- Wait for `.st-key-cee-answer-meta-Q4`: the seconds since the click are 5 or less; every footnote link has its card;
+  the card count matches the fixture (screenshot of the answer). Click the first footnote: `:target` is that card.
+- Scroll to the top and scan the page text (screenshot: the full page, no demo wording).
+- Q4's page shows the caveat "GWIM is not Merrill".
+- Type "Merrill standalone profitability", choose "Add: ..." (keep it as typed): it runs at once and is matched to
+  Q30: heading "Not in the corpus", the first paragraph says the figure is not reported, 5 s or less (screenshot:
+  typed input matched).
+- Type "What is the weather in Paris tomorrow?", choose "Add: ...": the "No evidence" heading and no demo wording.
+- Click the toggle off: "No question yet" and the plain Question text box (the live page).
 - `query_log` row count in `cee_verify` is unchanged since the start.
 
 ## Gotchas
@@ -51,6 +68,8 @@ Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committe
 - The verify app runs the mock provider; demo mode never calls it either way.
 - The replay draws with short sleeps (about 3.6 s in all), so the driver catches the progress and the evidence
   mid-run without any MOCK_DELAY_S; poll with `wait_for_function`, never a fixed sleep.
+- After choosing "Add: ..." the combo box's list stays open; Escape would clear the typed text, so the driver clicks
+  empty space to close it. A presenter types and presses Enter.
 - Citation chips on the cards open the stored passage in a new tab (`?chunk=`); `open-citation` covers that page.
 - The answers were written once, offline, by Claude Opus (`scripts/build_demo_fixture.py`, raw outputs in
   `.eval-runs/demo-fixture/`); this recipe checks the replay, not the answers' quality.

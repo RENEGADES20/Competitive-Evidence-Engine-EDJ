@@ -59,6 +59,15 @@ def test_aspect_allowance_is_the_w12_wording_only():
     assert R.tells("demographic trends; it demonstrates") == []
 
 
+@pytest.mark.parametrize("entry", FX["questions"], ids=lambda e: e["id"])
+def test_no_web_address_in_an_answer(entry):
+    assert not R.URL_RE.search(entry["answer_md"])   # citations are [n] cards, never URLs (ground rule 2)
+
+
+def test_strip_links_keeps_the_text():
+    assert R.strip_links("[InvestmentNews](https://x.example/a) reported it [2].") == "InvestmentNews reported it [2]."
+
+
 def test_word_count_leaves_out_citations_and_marks():
     assert R.word_count("### Trend\n- Assets rose [1, 2].\n- Fees fell [3]") == 5
 
@@ -367,3 +376,56 @@ def test_builder_writes_the_fixture_with_one_call_per_question(monkeypatch, tmp_
     assert all(B.entry_problems(e) == [] for e in fx["questions"])
     assert next(s for s in fx["questions"][0]["stages"] if s["stage"] == "synthesize")["text"] == \
         "Synthesizing the answer from the evidence matrix (deepseek, one call)"
+
+
+# ---------- #301: the footer, the feedback form and Enter on typed text, as live ----------
+
+FOOTER_RE = (r'<div class="cee-meta">Query #\d+ \| firms: [^|]+ \| filters: [^|]+ \| \d+ passages found \| '
+             r'model: deepseek \| LLM called: True</div>')
+
+
+def test_footer_and_feedback_form_as_live_and_nothing_saved(demo_app, monkeypatch):
+    import re
+
+    from cee.app.views import ask_page
+
+    def no_save(*a, **k):
+        raise AssertionError("demo mode must not save feedback")
+    monkeypatch.setattr(ask_page, "save_feedback", no_save)
+    monkeypatch.setattr(R, "_sleep", lambda s: None)
+    at = demo_app.run()
+    at.selectbox(key="demo_question").select(R.match("Q4", FX)["text"]).run()
+    at.button[0].click().run()
+    footer = next(m.value for m in at.markdown if "cee-meta" in m.value)
+    assert re.fullmatch(FOOTER_RE, footer), footer
+    n = int(re.search(r"Query #(\d+)", footer).group(1))
+    assert "**Feedback on this answer**" in _md(at)
+    at.radio[0].set_value("Helpful")
+    at.button(key="FormSubmitter:feedback-%d-Send feedback" % n).click().run()
+    assert not at.exception
+    assert at.success and at.success[0].value == f"Feedback saved for query #{n}."
+    assert re.fullmatch(FOOTER_RE, next(m.value for m in at.markdown if "cee-meta" in m.value))   # redrawn as before
+
+
+def test_log_line_names_the_query_number_as_live(demo_app, monkeypatch):
+    monkeypatch.setattr(R, "_sleep", lambda s: None)
+    at = demo_app.run()
+    at.selectbox(key="demo_question").select(R.match("Q30", FX)["text"]).run()
+    at.button[0].click().run()
+    assert "Saving the query: query #" in page_text(at)
+
+
+def test_enter_on_typed_text_runs_ask_at_once(demo_app, monkeypatch):
+    monkeypatch.setattr(R, "_sleep", lambda s: None)
+    at = demo_app.run()
+    at.selectbox(key="demo_question").set_value("Merrill standalone profitability").run()   # typed, then Enter
+    assert not at.exception and at.session_state["last_answer_demo"][0] == "Q30"
+
+
+def test_picking_a_listed_question_waits_for_ask(demo_app, monkeypatch):
+    monkeypatch.setattr(R, "_sleep", lambda s: None)
+    at = demo_app.run()
+    at.selectbox(key="demo_question").select(R.match("Q4", FX)["text"]).run()
+    assert "last_answer_demo" not in at.session_state
+    at.button[0].click().run()
+    assert at.session_state["last_answer_demo"][0] == "Q4"
