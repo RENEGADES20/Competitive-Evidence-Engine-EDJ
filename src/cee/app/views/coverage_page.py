@@ -77,6 +77,16 @@ def build_grid(docs: list[dict], expected: list[dict], firms: list[tuple[str, st
     return columns, rows
 
 
+def drop_empty_columns(columns: list[str], rows: list) -> tuple[list[str], list, list[str]]:
+    """Columns where no firm has a stored document (every cell EMPTY or not tracked) are left out, so the grid
+    shows what is stored. Returns (columns, rows, dropped)."""
+    keep = [i for i, _ in enumerate(columns)
+            if any(cells[i] is not None and not str(cells[i][1]).startswith("0 docs") for _, _, cells in rows)]
+    dropped = [c for i, c in enumerate(columns) if i not in keep]
+    return ([columns[i] for i in keep], [(label, note, [cells[i] for i in keep]) for label, note, cells in rows],
+            dropped)
+
+
 def load(entities: list[dict]) -> tuple[list[dict], list[dict], dict[str, int]]:
     with connect() as c:
         # undated pages (ADR-007 T-09) count as documents but do not stretch the published span
@@ -104,6 +114,8 @@ def render() -> None:
     entities = entities_config()["entities"]
     docs, expected, segment_chunks = load(entities)
     columns, rows = build_grid(docs, expected, rows_from_config(entities), segment_chunks)
+    columns, rows, dropped = drop_empty_columns(columns, rows)
     ui.coverage_grid(columns, rows)
-    st.caption("Themes (tier 5 research) are not shown yet; they come with topic tags (#81). "
+    hidden = f"Not shown: {', '.join(dropped)} (nothing stored for any firm). " if dropped else ""
+    st.caption(hidden + "Research reports (tier 5) are not counted here. "
                "Dates are published dates; undated web pages (dated by their stored copy) are counted, not dated.")

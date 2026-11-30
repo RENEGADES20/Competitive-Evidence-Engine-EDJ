@@ -4,13 +4,15 @@ import re
 import pytest
 
 from cee.app.views import ask_page
-from cee.app.views.ask_page import MODE_HELP, MODE_LABELS, SMART_OFF, default_mode, mode_label
+from cee.app.views.ask_page import MODE_LABELS, MODE_TIPS, SMART_OFF, default_mode, mode_label
 
 
-@pytest.mark.parametrize("env, want", [("fts", "fts"), ("hybrid", "hybrid-norerank"), ("hybrid-norerank", "hybrid-norerank")])
-def test_default_follows_retrieval_mode(env, want, monkeypatch):
-    monkeypatch.setattr(ask_page, "settings", lambda: type("S", (), {"retrieval_mode": env})())
-    assert default_mode() == want
+@pytest.mark.parametrize("env", ["fts", "hybrid", "hybrid-norerank"])
+def test_the_app_opens_on_smart_search(env, monkeypatch):
+    """RETRIEVAL_MODE sets only the scripts' default; the switch starts on Smart search (locked on Exact match
+    when vectors are off: search_mode_sidebar)."""
+    monkeypatch.setenv("RETRIEVAL_MODE", env)
+    assert default_mode() == "hybrid-norerank"
 
 
 def test_only_two_modes_offered():
@@ -23,7 +25,7 @@ def test_labels_are_plain():
 
 
 def test_no_internal_words_in_ui_text():
-    text = " ".join([*MODE_LABELS.values(), *MODE_HELP.values(), SMART_OFF])
+    text = " ".join([*MODE_LABELS.values(), *MODE_TIPS.values(), SMART_OFF])
     assert not re.search(r"hybrid|rerank|\bFTS\b|vector", text, re.IGNORECASE)
 
 

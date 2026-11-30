@@ -70,7 +70,10 @@ def edge_html(a: str, b: str) -> str:
 
 def css(t: dict) -> str:
     return f"""<style>
-.arch-wrap{{overflow-x:auto;padding-bottom:.5rem}}
+.arch-wrap{{overflow-x:auto;padding-bottom:.5rem;container-type:inline-size}}
+@container (max-width:{CANVAS_W - 1}px){{.arch{{zoom:.8}}}}
+@container (max-width:{int(CANVAS_W * .8) - 1}px){{.arch{{zoom:.64}}}}
+@container (max-width:{int(CANVAS_W * .64) - 1}px){{.arch{{zoom:.5}}}}
 .arch{{position:relative;width:{CANVAS_W}px;height:{CANVAS_H}px;font-family:Inter,sans-serif;color:{t['ink']}}}
 .arch .grp{{position:absolute;box-sizing:border-box;border:1.5px dashed {t['line']};border-radius:10px}}
 .arch .grp-t{{position:absolute;left:8px;top:5px;white-space:nowrap;font:600 10.5px 'JetBrains Mono',monospace;letter-spacing:.02em;color:{t['muted']}}}
