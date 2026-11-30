@@ -14,12 +14,15 @@ to the bottom-left corner of the window. Fixture answers are regenerated at abou
   widget, live empty state; no match -> the live "No evidence" heading + `BEHAVIOR_HELP["refuse"]`.
 - `src/cee/app/demo/replay.py` - drop `DEMO_CAPTION`; `NO_MATCH_TEXT` -> live refuse wording; status labels as live
   ("Building the answer", "How this answer was built: N steps in X s"); footer in the live shape (firms, cards, time;
-  no "Demo mode", no Qn, no model/snapshot line); log stage text "Saving the query" (fixture has "Demo mode: nothing
-  is saved" x30).
+  no "Demo mode", no Qn, no model/snapshot line).
 - `src/cee/app/components.py` - `.st-key-cee-demo` CSS: fixed bottom-left, small, muted, above the sidebar.
 - `scripts/build_demo_fixture.py` - prompt `demo-3` (length 150-220, cap 250, same structure, keeps the demo-2 rules);
-  `word_count()` + reject over 250; stage text fix. `src/cee/app/demo/fixture.json` regenerated (Q1-Q30).
-- `tests/test_demo_mode.py` - new/updated tests (Acceptance). `specs/ui.md` Demo mode section.
+  `word_count()` + reject over 250; stage texts in live wording: synthesize -> `REDUCE_RUNNING` ("Synthesizing the
+  answer from the evidence matrix", was "Writing the answer from the evidence cards (prepared answer, no model call
+  now)" x30), log -> "Saving the query" (was "Demo mode: nothing is saved" x30); a fixture word check runs before
+  writing. `src/cee/app/demo/fixture.json` regenerated (Q1-Q30).
+- `tests/test_demo_mode.py` - new/updated tests (Acceptance). `specs/ui.md` Demo mode section and the verify-list
+  line "Demo mode (#299): ... prepared question set only ..." (L157), rewritten to the new behavior.
 - `.claude/skills/verify-cee/features/ask-demo.md`, `scripts/verify_cee.py` (ask-demo step).
 - `scripts/run_demo.ps1` / `.sh` header comments only if wording needs it.
 
@@ -32,7 +35,12 @@ to the bottom-left corner of the window. Fixture answers are regenerated at abou
 2. **Combo box.** Options = the 30 question texts; a picked option maps to its entry directly, new text goes through
    `replay.match()` (unchanged fuzzy match). Same label "Question", same place, live placeholder.
 3. **Remove tells.** Neutralise every user-visible string in steps above; grep `src/cee/app` for
-   `\b(demo|prepared|replay)\b` in user-visible text (code identifiers and CSS keys may keep the names).
+   `\b(demo|prepared|replay\w*)\b` in user-visible text (code identifiers and CSS keys may keep the names).
+   Fixture: every `stages[*].text`, `plan_text` and `log` is scanned for the same pattern (builder + test).
+   Q21's plan line "Decomposing the question (deepseek, one call)" is what live prints on the DeepSeek planner W12
+   used (`src/cee/ask.py` L541, `plan.provider`), so it stays. Its sub-question a9 "... most prepared for the
+   generational wealth transfer" is W12's planner output copied verbatim, not demo wording: the check allows a match
+   only inside a sub-question string equal to the W12 report's plan, so builder-written wording cannot hide a tell.
 4. **Builder.** `demo-3` prompt + 250-word reject; mock dry run of all 30 (fake client, 0 calls) first; then the
    real run (Paid calls); re-runs only for answers that fail review or the cap, prompt version recorded.
 5. **Review.** Sonnet spot-check of all 30 (claims vs cards; Q18 must not generalise from one card). I read Q4, Q27,
@@ -40,8 +48,11 @@ to the bottom-left corner of the window. Fixture answers are regenerated at abou
 6. **Tests, spec, recipe**, then verify-cee `ask-demo` + `ask-progress` (mock, snapshot `corpus-2026-11-19`).
 
 ## Acceptance
-- [ ] AppTest, demo on: page text has no `\b(demo|prepared|replay)\b` outside the toggle label and the question /
-  evidence data (Q-text "most prepared ..." and passages are data, not UI wording).
+- [ ] AppTest, demo on, after a replay (pick a question, click Ask, then scan all page text incl. status trace, plan
+  line, answer and footer) and after the no-match path (unrelated text, Ask, scan): no `\b(demo|prepared|replay\w*)\b` except the
+  toggle label. Excluded as data: only fixture question texts and card passages (plus the W12 sub-question
+  allowance of step 3).
+- [ ] Test: no `\b(demo|prepared|replay\w*)\b` in any `stages[*].text`, `plan_text` or `log` of `fixture.json` (step 3 allowance).
 - [ ] AppTest, demo on: no "Prepared question" widget; the one question widget is a selectbox labelled "Question"
   with `accept_new_options`; a listed option replays; new text (see gap 2) is matched or gets the live refuse text.
 - [ ] Test: every `answer_md` <= 250 words; every `[n]` resolves; every number is in the cards; replay <= 5 s.
@@ -66,7 +77,12 @@ Zero calls at demo time.
 3. Toggle must leave `st.sidebar` to stay visible when the sidebar is collapsed (step 1); confirm the main area
    has no transformed ancestor in 1.64 (browser check).
 4. `?demo=1` shows in the address bar; the launch scripts use `CEE_DEMO=1`, so presenters should use them.
-5. Fixture log-stage text "Demo mode: nothing is saved" (30 entries) is a tell; fixed in the builder and fixture.
+5. Fixture stage texts are tells in all 30 entries: synthesize "(prepared answer, no model call now)" and log "Demo
+   mode: nothing is saved"; fixed in the builder and the fixture, checked by test. Entries have no `log` field today;
+   the check covers it if one is added.
+6. Q21 "most prepared" is in W12's real planner sub-question a9 (step 3 allowance); "deepseek" matches live.
 
 ## Progress log
 - 2026-11-29 22:07 - plan written; branch `tl/301-demo-polish` from main 03ceca8; DB up to date (corpus-2026-11-19).
+- 2026-11-29 22:30 - plan review CHANGES REQUESTED (issue comment 7268521964): synthesize stage fix, fixture word
+  check, post-replay and no-match AppTest scans, narrower data exclusion, specs/ui.md L157, Q21 "deepseek" checked.
