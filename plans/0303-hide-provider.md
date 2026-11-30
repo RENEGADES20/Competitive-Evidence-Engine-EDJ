@@ -43,9 +43,9 @@ logs, eval reports, run caches and raw outputs keep the provider. Nothing else o
   question texts removed, as in #301) has no `deepseek`, `anthropic`, `openai`, `claude`, `mock`, `model:` or a
   model id.
 - [x] Test + builder check: no provider word in any fixture `stages[*].text`, `plan_text` or `log`.
-- [ ] verify-cee `ask-demo` PASS: screenshot of typed text in the combo box with no visible "Add:", Enter runs the
+- [x] verify-cee `ask-demo` PASS: screenshot of typed text in the combo box with no visible "Add:", Enter runs the
   replay, full-page scan finds no provider name.
-- [ ] verify-cee `ask-progress` PASS (live, mock): trace lines have no provider name.
+- [x] verify-cee `ask-progress` PASS (live, mock): trace lines have no provider name.
 - [ ] `gh pr checks` green. 0 paid calls.
 
 ## Paid calls
@@ -64,3 +64,6 @@ provider's error message) is unchanged: it shows only when a call fails.
   click hid it). Reproduced in the browser (1st Enter nothing, 2nd runs).
 - 2026-11-29 23:31 - fix: `DEMO_ENTER_JS` (synthetic Enter after a pick clears the flag); browser repro now runs on
   the 1st Enter; test added.
+- 2026-11-29 23:36 - full pytest 1461 passed. verify-cee ask-demo PASS + ask-progress PASS on 526d73e
+  (`.verify-runs/20261129-233324-526d73e`): typed text with no "Add:" (ask-demo/12.png, 14.png), single Enter after
+  the Q4 pick runs Q30 in 4.3 s, full-page and trace scans find no provider name, footer without `model:`. 0 paid calls.
