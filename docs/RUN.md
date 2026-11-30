@@ -294,9 +294,9 @@ git switch main
 ```
 Hybrid without the reranker (`hybrid-norerank`) on `exp/hybrid`: the app's **Smart search**. It
 needs vectors on and every chunk embedded (section 1, "Vectors"; the pre-built vectors snapshot
-skips the embedding). On `main` the Ask page's **Search mode** switch is locked on Exact match and
-points to the branch; on `exp/hybrid` it offers Exact match and Smart search, and each answer says
-"Found with: ...". `RETRIEVAL_MODE` (environment or `.env`) only sets which one is picked first.
+skips the embedding). The app is run from `exp/hybrid` (README, Quick start): its **Search mode**
+switch opens on Smart search when vectors are on (Exact match otherwise), and each answer says
+"Found with: ...". On `main` the switch is greyed out on Exact match; hover its "?" for what each mode is.
 `hybrid` (with the reranker) stays in the code for the eval only: the app does not use it (#126:
 lower passage recall, 5 to 9 s slower per search); it needs the reranker model (`exp/hybrid` RUN.md,
 "Hybrid retrieval"). The eval takes `--mode fts | hybrid | hybrid-norerank`:

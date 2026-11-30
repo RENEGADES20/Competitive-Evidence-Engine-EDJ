@@ -43,7 +43,7 @@ CSS = f"""
 .cee-card{{background:{INK};color:#F5F5F4;border-radius:14px;padding:1.3rem 1.5rem;transform:rotate(2deg);
   box-shadow:0 18px 36px rgba(28,35,33,.18);margin-top:1.2rem}}
 .cee-card .k{{font-family:'JetBrains Mono',monospace;font-size:.72rem;letter-spacing:.1em;color:#D6D3D1}}
-.cee-card .v{{font-family:'Space Grotesk',sans-serif;font-size:1.45rem;white-space:nowrap;font-weight:700;margin:.9rem 0 1rem;color:{LIME}}}
+.cee-card .v{{font-family:'Space Grotesk',sans-serif;font-size:clamp(1.05rem,1.9vw,1.45rem);overflow-wrap:anywhere;font-weight:700;margin:.9rem 0 1rem;color:{LIME}}}
 .cee-card .row{{display:flex;gap:1.6rem;flex-wrap:wrap}}
 .cee-card .row b{{display:block;font-family:'Space Grotesk',sans-serif;font-size:1.3rem;color:#F5F5F4}}
 .cee-claim{{background:{SURFACE};border:1px solid {LINE};border-radius:12px;padding:.95rem 1.1rem;margin-bottom:.7rem;color:{INK}}}

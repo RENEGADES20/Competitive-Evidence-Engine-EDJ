@@ -4,6 +4,7 @@ A user types a question and gets an answer whose claims each link to a stored pa
 
 ## Sub-features
 
+- `ask-dropdown`: the live Question box lists the 30 bank questions (Q1 first) and accepts typed text.
 - `ask-heading`: the answer type is shown as a heading (Answer, Not in the corpus, ...).
 - `ask-citations`: each claim carries one or more citation links.
 - `ask-coverage`: a coverage note ("Coverage: searched ...") names the firms, document
@@ -44,7 +45,8 @@ A user types a question and gets an answer whose claims each link to a stored pa
 
 ## How to get to it (user POV)
 
-- Open the app, type into "Question", press "Ask".
+- Open the app. "Question" is a combo box: pick one of the 30 bank questions from its dropdown, or type
+  your own and press Enter; then press "Ask" (Enter alone never starts a run).
 
 ## Driving it
 

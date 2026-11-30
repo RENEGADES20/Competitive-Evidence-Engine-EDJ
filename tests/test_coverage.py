@@ -45,3 +45,12 @@ def test_undated_pages_are_counted_not_dated():
     # min/max come from source-dated documents only (load() filters date_basis = 'source')
     assert cp.cell_text(2, None, None) == "2 docs\nundated pages"
     assert cp.cell_text(5, "2025-10-22", "2026-07-22") == "5 docs\n2025-10-22\nto 2026-07-22"
+
+
+def test_columns_with_nothing_stored_for_any_firm_are_dropped():
+    cols = ["10-K", "8-K", "adv"]
+    rows = [("EDJ", "", [("covered", "1 doc\n2026-03-13"), ("empty", "0 docs"), None]),
+            ("MS", "", [None, ("empty", "0 docs"), ("covered", "2 docs\n2026-11-04")])]
+    kept, rows2, dropped = cp.drop_empty_columns(cols, rows)
+    assert kept == ["10-K", "adv"] and dropped == ["8-K"]
+    assert rows2[0][2] == [("covered", "1 doc\n2026-03-13"), None]
