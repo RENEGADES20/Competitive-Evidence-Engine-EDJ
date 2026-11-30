@@ -84,23 +84,43 @@ def filters_sidebar() -> dict:
 # for the eval only (#126: lower passage recall, 5-9 s slower per search).
 SMART = "hybrid-norerank"
 MODE_LABELS = {"fts": "Exact match", SMART: "Smart search"}
-MODE_HELP = {"fts": "Finds passages that use the words of your question. Predictable.",
+# One sentence per option, shown on hover over its "?" (the details are in the README)
+MODE_TIPS = {"fts": "Finds passages that use the words of your question.",
              SMART: "Also finds passages that say the same thing in other words."}
-SMART_OFF = "Smart search is not set up on this computer, so Exact match is used."
+SMART_OFF = "Not set up on this computer (README, Quick start), so Exact match is used."
 
 
 def default_mode() -> str:
-    mode = settings().retrieval_mode
-    return SMART if mode.startswith("hybrid") else "fts"
+    """The app opens on Smart search; RETRIEVAL_MODE only sets the scripts' default (eval_run, ask CLI)."""
+    return SMART
 
 
 def mode_label(mode: str) -> str:
     return MODE_LABELS.get(mode, MODE_LABELS[SMART] if mode.startswith("hybrid") else mode)
 
 
+def mode_tips_css(tips: list[str]) -> str:
+    """A small "?" after each Search mode option and a one-sentence tooltip on hover (CSS only; option n gets
+    tips[n]). The radio has key "search_mode", so its container carries the class st-key-search_mode."""
+    def q(text: str) -> str:
+        return text.replace("\\", "").replace('"', "'")
+    rules = "".join(
+        f'.st-key-search_mode [data-testid="stRadioOption"]:nth-of-type({i}):hover::before{{content:"{q(t)}"}}'
+        for i, t in enumerate(tips, start=1))
+    return ("<style>"
+            '.st-key-search_mode [data-testid="stRadioOption"]{position:relative;cursor:help}'
+            '.st-key-search_mode [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p::after{content:"?";display:inline-flex;vertical-align:middle;'
+            "align-items:center;justify-content:center;width:14px;height:14px;margin-left:6px;border:1px solid "
+            "currentColor;border-radius:50%;font-size:10px;line-height:1;opacity:.55}"
+            '.st-key-search_mode [data-testid="stRadioOption"]:hover::before{position:absolute;left:0;top:100%;'
+            "z-index:20;width:200px;padding:6px 8px;border-radius:6px;background:#1C2321;color:#F5F5F4;"
+            "font-size:12px;line-height:1.35;white-space:normal;box-shadow:0 6px 16px rgba(0,0,0,.18)}"
+            + rules + "</style>")
+
+
 def search_mode_sidebar() -> str:
-    """Exact match / Smart search switch (#128); default from RETRIEVAL_MODE. With the optional
-    vectors module off, Smart search cannot run: the switch is locked on Exact match."""
+    """Exact match / Smart search switch (#128), opening on Smart search. With the optional vectors module off,
+    Smart search cannot run: the switch is locked on Exact match and Smart search's "?" says why."""
     smart_ok = vectors_enabled()
     with st.sidebar:
         st.markdown("**Search mode**")
@@ -109,7 +129,7 @@ def search_mode_sidebar() -> str:
                         format_func=MODE_LABELS.get, key="search_mode", disabled=not smart_ok,
                         label_visibility="collapsed")
         mode = mode if smart_ok else "fts"
-        st.caption(MODE_HELP[mode] if smart_ok else SMART_OFF)
+        st.html(mode_tips_css([MODE_TIPS["fts"], MODE_TIPS[SMART] if smart_ok else SMART_OFF]))
     return mode
 
 
@@ -538,7 +558,7 @@ DEMO_ENTER_JS = """<script>
 (() => { if (window.__ceeEnterFix) return; window.__ceeEnterFix = true;
   document.addEventListener('click', (ev) => {
     if (!ev.isTrusted || !ev.target.closest('[data-testid="stSelectboxVirtualDropdown"] [role="option"]')) return;
-    setTimeout(() => { const box = document.querySelector('.st-key-demo_question input');
+    setTimeout(() => { const box = document.querySelector('.st-key-demo_question input, .st-key-live_question input');
       if (box) box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', bubbles: true})); }, 60);
   }, true);
 })();
@@ -593,6 +613,18 @@ def _on_demo_commit() -> None:
     value = (st.session_state.get(DEMO_QUESTION_KEY) or "").strip()
     if value and value not in {e["text"] for e in entries()}:
         st.session_state["demo_auto_ask"] = True
+
+
+LIVE_QUESTION_KEY = "live_question"   # the live page's Question combo box (typeable, lists the bank questions)
+
+
+def bank_questions() -> list[str]:
+    """The 30 eval questions, in bank order, for the Question dropdown (the demo fixture holds their text)."""
+    from cee.app.demo.replay import entries
+    try:
+        return [e["text"] for e in entries()]
+    except (OSError, KeyError, ValueError):
+        return []
 
 
 def demo_page(filters: dict | None = None) -> None:
@@ -652,11 +684,15 @@ def render() -> None:
         ui.eyebrow("Evidence, not opinion")
         ui.hero("What is known, and", "where", "it was said.")
         st.caption(ASK_CAPTION)
-        question = st.text_input("Question", placeholder=ASK_PLACEHOLDER)
+        # Pick one of the 30 bank questions or type your own; Ask runs it (Enter alone never starts a paid run)
+        question = st.selectbox("Question", bank_questions(), index=None, key=LIVE_QUESTION_KEY,
+                                accept_new_options=True, placeholder=ASK_PLACEHOLDER) or ""
         asked = st.button("Ask", type="primary", disabled=busy) and not busy
         if busy:
             st.caption(ASK_BUSY_TEXT)
     retry = bool(st.session_state.pop("retry_ask", False))   # #277: Retry (was #275's "Try again")
+    with st.container(key="cee-demo-js"):   # hidden by CSS; the click-then-Enter fix for the combo box
+        st.html(DEMO_ENTER_JS, unsafe_allow_javascript=True)
     with right:
         s = ui.corpus_stats()
         ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),

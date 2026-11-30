@@ -137,10 +137,9 @@ Later experiments (prefix cache #283, reduce prompts v6 to v9) did not beat it a
 The Ask page also has a **demo mode** that replays prepared answers to the 30 questions in a few
 seconds with no model call ([docs/RUN.md](docs/RUN.md), "Demo mode").
 
-**Two search modes.** `main` searches with keywords (full-text search, "Exact match"). The branch
-`exp/hybrid` adds "Smart search" (keywords + meaning). The sidebar of the Ask page shows a
-**Search mode** switch on both: on `main` it is locked on Exact match and points to the branch.
-How to switch: [Hybrid search](#hybrid-search-branch-exphybrid) below.
+**Two search modes.** The app is run from the branch `exp/hybrid`, which opens with "Smart search"
+(keywords + meaning) and also offers "Exact match" (keywords only). `main` has Exact match only; its
+Search mode switch is shown greyed out. How to run: [Quick start](#quick-start).
 
 The history below explains how the scores got here.
 
@@ -194,96 +193,82 @@ The running log is in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Quick start
 
-Full steps and "when it breaks": [docs/RUN.md](docs/RUN.md). The database snapshot to load is on the
-[corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19): `cee-corpus-2026-11-19.zip` (5 MB), or
-`cee-corpus-2026-11-19-vectors.zip` (44 MB) for hybrid search.
+**Run the app from the branch `exp/hybrid`.** It is the full app (Ask with demo mode and the question
+dropdown, Coverage, Architecture) and it opens with **Smart search** selected. `main` is the same app
+with Exact match only (see [below](#hybrid-search-branch-exphybrid)). Full steps and "when it breaks":
+[docs/RUN.md](docs/RUN.md). The database snapshots are on the
+[corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19).
 
 Windows (PowerShell)
-
 ```powershell
+gh repo clone RENEGADES20/Competitive-Evidence-Engine-EDJ
+cd Competitive-Evidence-Engine-EDJ
+git switch exp/hybrid
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-vectors.txt
 .\.venv\Scripts\python.exe -m pip install -e .
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }   # keeps an existing .env; mock works offline
-# download cee-corpus-2026-11-19.zip from the GitHub release corpus-2026-11-19, unzip the .dump into .\snapshots
-powershell -ExecutionPolicy Bypass -File scripts\restore.ps1
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }   # keeps an existing .env
+# in .env set CEE_VECTORS=on (and, for real answers, LLM_PROVIDER=deepseek and DEEPSEEK_API_KEY)
+.\.venv\Scripts\python.exe -m cee.retrieve.embed --fetch     # the embedding model, about 70 MB
+# download cee-corpus-2026-11-19-vectors.zip from the release, unzip the .dump into .\snapshots
+powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump
 .\.venv\Scripts\python.exe -m cee.smoke   # expect PASS
 .\.venv\Scripts\python.exe -m streamlit run src\cee\app\streamlit_app.py
 ```
 
 Mac (Terminal)
 ```bash
+gh repo clone RENEGADES20/Competitive-Evidence-Engine-EDJ
+cd Competitive-Evidence-Engine-EDJ
+git switch exp/hybrid
 python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements-vectors.txt
 .venv/bin/python -m pip install -e .
-[ -f .env ] || cp .env.example .env   # keeps an existing .env; mock works offline
-# download cee-corpus-2026-11-19.zip from the GitHub release corpus-2026-11-19, unzip the .dump into ./snapshots
-bash scripts/restore.sh
+[ -f .env ] || cp .env.example .env   # keeps an existing .env
+# in .env set CEE_VECTORS=on (and, for real answers, LLM_PROVIDER=deepseek and DEEPSEEK_API_KEY)
+.venv/bin/python -m cee.retrieve.embed --fetch     # the embedding model, about 70 MB
+# download cee-corpus-2026-11-19-vectors.zip from the release, unzip the .dump into ./snapshots
+bash scripts/restore.sh snapshots/corpus-2026-11-19-vectors.dump
 .venv/bin/python -m cee.smoke   # expect PASS
 .venv/bin/python -m streamlit run src/cee/app/streamlit_app.py
 ```
 
-Open http://localhost:8501. Real answers need a model key in `.env` (`LLM_PROVIDER=deepseek` and
-`DEEPSEEK_API_KEY`); with `LLM_PROVIDER=mock` the app runs offline and quotes passages instead of
-writing an answer.
+Open http://localhost:8501. The sidebar's **Search mode** shows Smart search selected; Exact match is
+one click away. If the vectors are not set up (`CEE_VECTORS=off`, model or vectors missing), the app
+still runs and uses Exact match. With `LLM_PROVIDER=mock` the app runs offline and quotes passages
+instead of writing an answer. Pick a question from the **Question** dropdown (the 30 bank questions)
+or type your own, then click **Ask**.
+
+**Exact match only (`main`).** Skip `git switch exp/hybrid`, `requirements-vectors.txt`, `CEE_VECTORS`
+and `embed --fetch`, and restore `cee-corpus-2026-11-19.zip` (5 MB) instead:
+`scripts\restore.ps1` (Windows) or `bash scripts/restore.sh` (Mac) with no argument.
 
 ## Hybrid search (branch `exp/hybrid`)
 
-**What it is.** `main` finds passages that use the words of the question (full-text search,
-shown as **Exact match**). Hybrid search, shown as **Smart search**, also finds passages that say
-the same thing in other words: it adds a small embedding model (`BAAI/bge-small-en-v1.5`, about
-70 MB, runs on your computer, no external calls) and merges both result lists. It scored 23/30 on
-the bank against 24/30 for full-text search (W12, #272), so it is an option, not the default.
-Everything else (the answer flow, filters, citations, demo mode) is the same.
+**What it is.** Exact match finds passages that use the words of the question (full-text search).
+**Smart search** also finds passages that say the same thing in other words: it adds a small
+embedding model (`BAAI/bge-small-en-v1.5`, about 70 MB, runs on your computer, no external calls) and
+merges both result lists. It scored 23/30 on the bank against 24/30 for Exact match (W12, #272), with
+different questions passing, so the two are close. Everything else (the answer flow, filters,
+citations, demo mode) is the same.
 
-**Which mode you are on.** Look at the sidebar of the Ask page, **Search mode**:
-- on `main` the switch is greyed out on Exact match and says Smart search runs on `exp/hybrid`;
-- on `exp/hybrid` you can pick either; while the setup below is missing, the switch stays on Exact
-  match and says Smart search is not set up;
-- every live answer ends with a line "Found with: Exact match" or "Found with: Smart search".
+**Which mode you are on.** The sidebar's **Search mode** shows it; hover the **?** next to each option
+for one sentence on what it does. On `main` the switch is greyed out on Exact match. Every live answer
+also ends with "Found with: Exact match" or "Found with: Smart search".
 
-**Turn it on, once.** Three steps, from the repo folder.
+**Vectors without the vectors snapshot.** To compute them on your computer instead of restoring
+`corpus-2026-11-19-vectors.dump`, restore the plain snapshot and run (21,161 passages, roughly 15 to 30
+minutes on a laptop CPU; it can be stopped and run again, and ends with `0 still missing`):
+```powershell
+.\.venv\Scripts\python.exe -m cee.retrieve.embed --missing
+```
+```bash
+.venv/bin/python -m cee.retrieve.embed --missing
+```
 
-1. Switch to the branch, install the vectors extra (`fastembed`, `onnxruntime`; no PyTorch) and get
-   the embedding model:
-   ```powershell
-   git switch exp/hybrid
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-vectors.txt
-   .\.venv\Scripts\python.exe -m pip install -e .
-   .\.venv\Scripts\python.exe -m cee.retrieve.embed --fetch
-   ```
-   ```bash
-   git switch exp/hybrid
-   .venv/bin/python -m pip install -r requirements.txt -r requirements-vectors.txt
-   .venv/bin/python -m pip install -e .
-   .venv/bin/python -m cee.retrieve.embed --fetch
-   ```
-2. In `.env` set `CEE_VECTORS=on`. Optional: `RETRIEVAL_MODE=hybrid-norerank` makes Smart search
-   the default pick (leave `fts` to start on Exact match).
-3. Load the vectors (with `CEE_VECTORS=on` already saved in `.env`: the restore script adds the
-   vector table only then). Either restore the snapshot that already holds them,
-   `corpus-2026-11-19-vectors.dump` (in `cee-corpus-2026-11-19-vectors.zip` on the
-   [corpus-2026-11-19 release](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/releases/tag/corpus-2026-11-19); unzip it into `snapshots/` first; a few minutes):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump
-   ```
-   ```bash
-   bash scripts/restore.sh snapshots/corpus-2026-11-19-vectors.dump
-   ```
-   or compute them on your computer from the normal snapshot (21,161 passages, roughly 15 to 30
-   minutes on a laptop CPU; it can be stopped and run again, and ends with `0 still missing`):
-   ```powershell
-   .\.venv\Scripts\python.exe -m cee.retrieve.embed --missing
-   ```
-   ```bash
-   .venv/bin/python -m cee.retrieve.embed --missing
-   ```
-
-Then start the app as usual and pick **Smart search** in the sidebar. Full detail and "when it
-breaks": [docs/RUN.md](docs/RUN.md), "Vectors" and "Run each retrieval mode".
-
-**Go back to `main`.** Run `git switch main`. You can leave `CEE_VECTORS` and `RETRIEVAL_MODE` in
-`.env`: `main` ignores them, and the vectors stay in their own table, which `main` never reads.
+**Switch to `main`.** Run `git switch main`. You can leave `CEE_VECTORS` in `.env`: `main` ignores it,
+and the vectors stay in their own table, which `main` never reads. `git switch exp/hybrid` brings Smart
+search back.
 
 **The reranker is kept but not used.** The branch also holds a reranker (`hybrid` mode: a second
 local model, about 120 MB, that re-orders the passages). The app's Smart search does not use it: on
