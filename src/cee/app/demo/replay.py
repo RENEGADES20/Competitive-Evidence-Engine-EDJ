@@ -23,6 +23,9 @@ MATCH_CUTOFF = 0.6
 MAX_WORDS = 250             # hard cap on an answer's words (#301; target about 150-220)
 # #301: words that would give the mode away; none may be visible outside the toggle's own label
 TELL_RE = re.compile(r"\b(demo|prepared|replay\w*)\b", re.IGNORECASE)
+# #303: no provider or model name on the page, live or demo
+PROVIDER_RE = re.compile(r"\b(deepseek[\w.-]*|anthropic|openai|claude[\w.-]*|gpt-[\w.-]+|mock)\b|\bmodel:",
+                         re.IGNORECASE)
 EVIDENCE_HEADING = "Evidence so far"
 EVIDENCE_FINAL_HEADING = "Evidence"
 PLAN_HEADING = "Plan"
@@ -167,6 +170,35 @@ def tells(text: str, allowed=()) -> list[str]:
     return [m.group(0) for m in TELL_RE.finditer(text or "")]
 
 
+def model_ids(fixture: dict | None = None) -> set[str]:
+    """#303: the configured model ids (cee.config) and, given a fixture, the ids it records, for provider_words."""
+    from cee.config import settings
+    s = settings()
+    ids = {s.llm_model, s.openai_model, s.deepseek_model, s.deepseek_model_map}
+    if fixture:
+        ids |= {fixture.get("model") or ""} | {(e.get("writer") or {}).get("model") or ""
+                                               for e in fixture.get("questions") or []}
+    return {i for i in ids if i and i not in ("mock", "rules")}
+
+
+def provider_words(text: str, allowed=(), ids=()) -> list[str]:
+    """#303: each provider or model name in text (deepseek, anthropic, openai, claude*, gpt-*, mock, the footer's
+    old "model:" field, and any model id in ids), after removing the allowed data strings (corpus text such as a card
+    passage that names a firm's AI partner, and question texts). Display only: logs keep the provider."""
+    for a in sorted((a for a in allowed if a), key=len, reverse=True):
+        text = (text or "").replace(a, " ")
+    text = text or ""
+    found = [m.group(0) for m in PROVIDER_RE.finditer(text)]
+    return found + [i for i in ids if i and i.casefold() in text.casefold()]
+
+
+def fixture_provider_words(entry: dict) -> list[str]:
+    """#303: provider or model names in what the page shows from the fixture besides the answer: every stage's trace
+    text, the plan line and a log text (the same texts as fixture_tells)."""
+    texts = [s.get("text", "") for s in entry.get("stages") or []] + [entry.get("plan_text", ""), entry.get("log", "")]
+    return [w for t in texts for w in provider_words(t or "", entry.get("aspects") or [])]
+
+
 def fixture_tells(entry: dict) -> list[str]:
     """#301: tell words in what the page shows from the fixture besides the answer: every stage's trace text, the
     plan line and a log text. The only allowance is the W12 planner's aspect wording (entry["aspects"], checked equal
@@ -272,16 +304,16 @@ def meta_for(entry: dict, filters_text: str = "none") -> dict:
 
 def footer(entry: dict, fixture: dict | None = None, meta: dict | None = None) -> None:
     """The meta line and the feedback form under the answer, exactly live's (ask_page.answer_footer): query number,
-    firms, filters, passages found, model, LLM called. The feedback form looks and acts like live's but writes
+    firms, filters, passages found, LLM called (#303: no model field). The feedback form looks and acts like live's but writes
     nothing. The container key (cee-answer-meta-Qn) tells the verify driver which answer finished; it is not text."""
     import streamlit as st
 
     from cee.app.views.ask_page import feedback_form
-    fx, meta = fixture or {}, meta or meta_for(entry)
+    meta = meta or meta_for(entry)
     with st.container(key=f"cee-answer-meta-{entry['id']}"):
         st.markdown(f'<div class="cee-meta">Query #{meta["query_id"]} | firms: {escape(footer_firms(entry))} | '
                     f'filters: {escape(meta.get("filters") or "none")} | {entry.get("passages") or 0} passages found | '
-                    f'model: {escape(str(fx.get("provider") or "deepseek"))} | LLM called: True</div>',
+                    f'LLM called: True</div>',
                     unsafe_allow_html=True)
     feedback_form(meta["query_id"], save=lambda *a: "saved")
 
