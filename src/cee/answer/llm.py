@@ -212,12 +212,22 @@ RESEARCH_HEADING = "Research passages (found for the whole question):"
 PEERS_HEADING = "Peer firms on the question's theme:"
 
 
+def source_owner(h) -> str:
+    """Who the passage belongs to: the firm id, or "Research" plus the publisher from the manifest
+    (#258: CFPB-MISINFO-2025 is a CFP Board report; the doc_id alone read as the CFPB)."""
+    if h.entity_id:
+        return h.entity_id
+    from cee.ingest.manifest import publisher_of
+    pub = publisher_of(h.doc_id)
+    return f"Research (publisher: {pub})" if pub else "Research"
+
+
 def _chunk(h: Hit) -> str:
     seg = f", segment {h.segment}" if h.segment else ""
     dated = (f"period n/a, page content as of {h.published_at} (undated web page)"  # ADR-007 T-09
              if getattr(h, "date_basis", "source") == "retrieved"
              else f"period {h.period_end or 'n/a'}, published {h.published_at}")
-    where = f"{h.entity_id or 'Research'} {h.doc_type}{seg}, {dated}, {h.section or ''}"
+    where = f"{source_owner(h)} {h.doc_type}{seg}, {dated}, {h.section or ''}"
     if h.page:
         where += f", p.{h.page}"
     return f'<chunk id="{h.chunk_id}" source="{where}">\n{h.text}\n</chunk>'
