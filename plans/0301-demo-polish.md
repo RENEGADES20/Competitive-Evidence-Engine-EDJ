@@ -88,3 +88,10 @@ Zero calls at demo time.
   check, post-replay and no-match AppTest scans, narrower data exclusion, specs/ui.md L157, Q21 "deepseek" checked.
 - 2026-11-29 22:12 - plan approved by the reviewer agent (round 2, issue comment 7268552024); notes: synthesize text in
   live's shape `f"{REDUCE_RUNNING} (deepseek, one call)"` (W12's provider, never anthropic); log times exact.
+- 2026-11-29 22:33 - UI, builder checks, tests, recipe driver on mock: full pytest 1392 passed (mock fixture);
+  builder mock dry run of 30 clean (0 calls); verify-cee ask-demo on the mock fixture PASS for toggle (sidebar open and
+  collapsed), combo box, replay 4.3-4.5 s, full-page word scan, no-match; ask-progress PASS.
+- 2026-11-29 22:35 - real run `demo-3`: 30 Opus calls, $1.85 (raw: `.eval-runs/demo-fixture/raw/*-demo-3.json`).
+  Citations, numbers and tell words all pass, but 25/30 answers are over the 250-word cap (239-308, mean 266; was
+  294-406, mean 358), so the builder rejected the build (`fixture-rejected-demo-3.json`). Fixing 25 needs more than
+  the 6 planned re-runs: stopped and asked for approval of a stricter `demo-4` re-run of the 25.
