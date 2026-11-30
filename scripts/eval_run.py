@@ -661,12 +661,15 @@ def map_cache_key(q: dict, snapshot: str, provider: str, model: str, max_tokens:
                   request: str | None, spec, window=None) -> str:
     """#246: one extraction call: question, extract version, snapshot, provider, model, the map cap,
     the request version (thinking mode), the call id, its cells (id, text, kind, metric, proxy), the
-    input chunk ids in order and the window."""
-    from cee.answer.extract import EXTRACT_VERSION
+    input chunk ids in order and the window; #283: a shared-prefix call adds its firm block (cells, chunk ids)."""
+    from cee.answer.extract import extract_version
     cells = [[c.id, c.text, c.aspect.kind, c.aspect.metric, bool(getattr(c.aspect, "proxy", False))]
              for c in spec.cells]
-    parts = [q["id"], q["text"], EXTRACT_VERSION, snapshot, provider, model, max_tokens, request, spec.id,
+    parts = [q["id"], q["text"], extract_version(), snapshot, provider, model, max_tokens, request, spec.id,
              cells, [h.chunk_id for h in spec.hits], [str(w) for w in window] if window else None]
+    prefix = getattr(spec, "prefix", None)
+    if prefix is not None:   # #283: the shared firm block (its sub-questions and passages) is part of the request
+        parts.append([[c.id, c.text] for c in prefix.cells] + [h.chunk_id for h in prefix.hits])
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:24]
 
 
@@ -684,8 +687,9 @@ def reduce_cache_key(q: dict, snapshot: str, provider: str, model: str, max_toke
 
     schema, _ = R.reduce_schema(matrix)
     # #275: the prompt version and system text in use (REDUCE_PROMPT); v5.2 gives the #272 keys unchanged
-    parts = [q["id"], q["text"], R.prompt_version(), snapshot, provider, model, max_tokens, request,
-             sha(R.system_prompt()), sha(R.reduce_message(q["text"], matrix, query)),
+    # #292: the version and prompt this question's call uses (v7 answers a list-form question with v5.2)
+    parts = [q["id"], q["text"], R.prompt_version(matrix, query), snapshot, provider, model, max_tokens, request,
+             sha(R.system_prompt(matrix, query)), sha(R.reduce_message(q["text"], matrix, query)),
              sha(json.dumps(schema, sort_keys=True))]
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:24]
 
@@ -696,8 +700,8 @@ def reduce_version() -> str:
 
 
 def extract_version() -> str:
-    from cee.answer.extract import EXTRACT_VERSION
-    return EXTRACT_VERSION
+    from cee.answer.extract import extract_version as v
+    return v()
 
 
 def effective_behaviors() -> dict[str, str]:
@@ -911,7 +915,7 @@ class RealRunner:
         self.calls += 1   # reserved and counted before the call: a failed call still cost money
         self.made += 1
         schema, fallback = R.reduce_schema(matrix)
-        meta = {"question_id": q["id"], "question": q["text"], "reduce_version": R.prompt_version(),
+        meta = {"question_id": q["id"], "question": q["text"], "reduce_version": R.prompt_version(matrix, query),
                 "snapshot": self.snapshot, "provider": self.provider, "model": self.model,
                 "max_tokens": R.max_tokens(self.provider), "request_version": self.reduce_version,
                 "behavior": matrix.behavior, "chunk_ids": R.citable(matrix), "schema_fallback": fallback,
@@ -1070,11 +1074,13 @@ class RealRunner:
                                   cached=True, flags=list(saved.get("parse_flags") or []))
             with self.lock:
                 self.made += 1
-            meta = {"question_id": q["id"], "question": q["text"], "extract_version": extract.EXTRACT_VERSION,
+            meta = {"question_id": q["id"], "question": q["text"], "extract_version": extract.extract_version(),
                     "call_id": spec.id, "round": spec.round, "entity": spec.entity, "cells": spec.cell_ids,
                     "snapshot": self.snapshot, "provider": self.provider, "model": self.map_model,
                     "max_tokens": self.map_max_tokens, "request_version": self.map_version,
-                    "chunk_ids": [h.chunk_id for h in spec.hits], "at": now_iso()}
+                    "chunk_ids": [h.chunk_id for h in spec.hits], "at": now_iso(),
+                    # #283: prefix_group, prefix_role, gate_wait_s, prefix_chars, request_chars (run_round)
+                    **(extract.PREFIX_INFO.get() or {})}
             got: dict = {}
             t0 = time.monotonic()
             try:
@@ -1726,8 +1732,11 @@ def run_bank(args, bank, keys, corpus, subs, base, real, retrieval_mode, run_id,
                 r["reduce"] = {**info, "how": how}
             if answer is not None and plan is not None:   # #215: how each part was covered (on the union)
                 from cee.answer.schema import Answer
+                from cee.answer import reduce as R
                 from cee.answer.validate import part_coverage
-                r["part_coverage"] = part_coverage(Answer(**answer), plan, every, matrix)
+                r["part_coverage"] = part_coverage(Answer(**answer), plan, every, matrix,
+                                                   R.synthesis(matrix, query) if matrix is not None else False,
+                                                   R.brief(matrix, query) if matrix is not None else False)
             r["llm_calls"]["answer"] = int(how in ("called", "cached", "invalid", "failed"))
             r["stop_reason"], r["output_tokens"] = real.last_stop if not capped else (None, None)   # #230
             if real.bad_request:   # #247: a 400 on the reduce call: the run stops, every record saved
@@ -1742,10 +1751,12 @@ def run_bank(args, bank, keys, corpus, subs, base, real, retrieval_mode, run_id,
             info: dict = {}
             every = union_hits(hits, matrix)
             a, _ = answer_for(q["text"], query, every, "mock", plan=plan, matrix=matrix, info=info)
+            from cee.answer import reduce as R
             from cee.answer.validate import part_coverage
             r["reduce"] = {**info, "how": "code_built" if info.get("code_built") else "mock"}
             r["answer"], r["answer_behavior"] = a.model_dump(), a.behavior
-            r["part_coverage"] = part_coverage(a, plan, every, matrix)
+            r["part_coverage"] = part_coverage(a, plan, every, matrix, R.synthesis(matrix, query),
+                                               R.brief(matrix, query))
         if args.baseline:
             r["change"] = compare(r, base.get(q["id"]))
         r["cost"] = question_cost(price_rows(real.ledger[start:], args.naive_tz) if real else [])

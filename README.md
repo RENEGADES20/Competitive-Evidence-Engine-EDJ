@@ -126,7 +126,23 @@ engine answers "No evidence" and lists the filings that would close the gap
 
 ## Status
 
-As of 2026-11-21.
+As of 2026-11-30.
+
+**Current version (W12, #272).** Answers use DeepSeek `deepseek-v4-pro` with the map-reduce flow
+(planner off, map and reduce at reasoning effort low). On the 30-question bank, snapshot
+`corpus-2026-11-19`, adjudicated: **24/30** with full-text search on `main` and **23/30** with
+`hybrid-norerank` on `exp/hybrid` (2026-11-22). One question takes about 3 minutes end to end
+(median 184 s; the first cited evidence shows after about 18 s) and costs about $0.52 off-peak.
+Later experiments (prefix cache #283, reduce prompts v6 to v9) did not beat it and are off by default.
+The Ask page also has a **demo mode** that replays prepared answers to the 30 questions in a few
+seconds with no model call ([docs/RUN.md](docs/RUN.md), "Demo mode").
+
+**Two search modes.** `main` searches with keywords (full-text search, "Exact match"). The branch
+`exp/hybrid` adds "Smart search" (keywords + meaning). The sidebar of the Ask page shows a
+**Search mode** switch on both: on `main` it is locked on Exact match and points to the branch.
+How to switch: [Hybrid search](#hybrid-search-branch-exphybrid) below.
+
+The history below explains how the scores got here.
 
 **Corpus.** Snapshot `corpus-2026-11-19` (#216) holds all 224 documents in `main`'s manifest
 and 21,161 passages: SEC filings, Form ADV Part 2A brochures (#55), supplements, monthly
@@ -166,18 +182,21 @@ check on snapshot `corpus-2026-10-18`, not a gate score.
 
 **Retrieval.** Postgres full-text search is the default on `main`. A hybrid mode (keyword +
 embeddings, local, no external calls) is kept as an optional component on branch
-`exp/hybrid`. In a separate comparison run ([#126 report](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/blob/exp/hybrid/evals/hybrid-eval/corpus-2026-10-29/report.md),
+`exp/hybrid` ([how to use it](#hybrid-search-branch-exphybrid)). In a separate comparison run ([#126 report](https://github.com/RENEGADES20/Competitive-Evidence-Engine-EDJ/blob/exp/hybrid/evals/hybrid-eval/corpus-2026-10-29/report.md),
 `exp/hybrid` code, which includes a Q29 fix not yet on `main`, so full-text search scores
 28/30 there vs. 27/30 on `main`; each mode at its default before tuning), hybrid without
 the reranker ties full-text search at 28/30; median search time: hybrid 0.363 s,
-full-text 0.342 s. The tech lead keeps it because hand-maintained synonyms scale poorly as the
+full-text 0.342 s. The reranker added nothing on this text (lower passage recall at every
+setting tried, 5 to 9 s slower per search), so it is kept in the code but not used. The tech lead keeps hybrid because hand-maintained synonyms scale poorly as the
 corpus grows; it will be re-evaluated on a larger corpus with new questions.
 
 The running log is in [docs/PROGRESS.md](docs/PROGRESS.md).
 
-## Quick start (Windows PowerShell)
+## Quick start
 
 Full steps and "when it breaks": [docs/RUN.md](docs/RUN.md).
+
+Windows (PowerShell)
 
 ```powershell
 py -3.11 -m venv .venv
@@ -190,12 +209,93 @@ powershell -ExecutionPolicy Bypass -File scripts\restore.ps1
 .\.venv\Scripts\python.exe -m streamlit run src\cee\app\streamlit_app.py
 ```
 
+Mac (Terminal)
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -e .
+[ -f .env ] || cp .env.example .env   # keeps an existing .env; mock works offline
+# download the newest corpus-YYYY-MM-DD.dump from the team Box link into ./snapshots
+bash scripts/restore.sh
+.venv/bin/python -m cee.smoke   # expect PASS
+.venv/bin/python -m streamlit run src/cee/app/streamlit_app.py
+```
+
+Open http://localhost:8501. Real answers need a model key in `.env` (`LLM_PROVIDER=deepseek` and
+`DEEPSEEK_API_KEY`); with `LLM_PROVIDER=mock` the app runs offline and quotes passages instead of
+writing an answer.
+
+## Hybrid search (branch `exp/hybrid`)
+
+**What it is.** `main` finds passages that use the words of the question (full-text search,
+shown as **Exact match**). Hybrid search, shown as **Smart search**, also finds passages that say
+the same thing in other words: it adds a small embedding model (`BAAI/bge-small-en-v1.5`, about
+70 MB, runs on your computer, no external calls) and merges both result lists. It scored 23/30 on
+the bank against 24/30 for full-text search (W12, #272), so it is an option, not the default.
+Everything else (the answer flow, filters, citations, demo mode) is the same.
+
+**Which mode you are on.** Look at the sidebar of the Ask page, **Search mode**:
+- on `main` the switch is greyed out on Exact match and says Smart search runs on `exp/hybrid`;
+- on `exp/hybrid` you can pick either; while the setup below is missing, the switch stays on Exact
+  match and says Smart search is not set up;
+- every live answer ends with a line "Found with: Exact match" or "Found with: Smart search".
+
+**Turn it on, once.** Three steps, from the repo folder.
+
+1. Switch to the branch, install the vectors extra (`fastembed`, `onnxruntime`; no PyTorch) and get
+   the embedding model:
+   ```powershell
+   git switch exp/hybrid
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-vectors.txt
+   .\.venv\Scripts\python.exe -m pip install -e .
+   .\.venv\Scripts\python.exe -m cee.retrieve.embed --fetch
+   ```
+   ```bash
+   git switch exp/hybrid
+   .venv/bin/python -m pip install -r requirements.txt -r requirements-vectors.txt
+   .venv/bin/python -m pip install -e .
+   .venv/bin/python -m cee.retrieve.embed --fetch
+   ```
+2. In `.env` set `CEE_VECTORS=on`. Optional: `RETRIEVAL_MODE=hybrid-norerank` makes Smart search
+   the default pick (leave `fts` to start on Exact match).
+3. Load the vectors (with `CEE_VECTORS=on` already saved in `.env`: the restore script adds the
+   vector table only then). Either restore the snapshot that already holds them,
+   `corpus-2026-11-19-vectors.dump` (shared in the same place as the corpus dump; copy it into
+   `snapshots/` first; a few minutes):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\restore.ps1 snapshots\corpus-2026-11-19-vectors.dump
+   ```
+   ```bash
+   bash scripts/restore.sh snapshots/corpus-2026-11-19-vectors.dump
+   ```
+   or compute them on your computer from the normal snapshot (21,161 passages, roughly 15 to 30
+   minutes on a laptop CPU; it can be stopped and run again, and ends with `0 still missing`):
+   ```powershell
+   .\.venv\Scripts\python.exe -m cee.retrieve.embed --missing
+   ```
+   ```bash
+   .venv/bin/python -m cee.retrieve.embed --missing
+   ```
+
+Then start the app as usual and pick **Smart search** in the sidebar. Full detail and "when it
+breaks": [docs/RUN.md](docs/RUN.md), "Vectors" and "Run each retrieval mode".
+
+**Go back to `main`.** Run `git switch main`. You can leave `CEE_VECTORS` and `RETRIEVAL_MODE` in
+`.env`: `main` ignores them, and the vectors stay in their own table, which `main` never reads.
+
+**The reranker is kept but not used.** The branch also holds a reranker (`hybrid` mode: a second
+local model, about 120 MB, that re-orders the passages). The app's Smart search does not use it: on
+this corpus it found fewer of the expected passages than plain hybrid and made each search 5 to 9 s
+slower (#126). The evaluation script can still run it (`scripts/eval_run.py --mode hybrid`, after
+`python -m cee.retrieve.hybrid --fetch`).
+
 ## Code map
 
 | Path | What |
 |---|---|
 | `src/cee/ingest/` | EDGAR fetch, PDF parser, chunking, loading, manifest checks |
 | `src/cee/retrieve/fts.py` | Entity resolution and full-text search with SQL hard filters |
+| `src/cee/retrieve/hybrid.py`, `modes.py` | Hybrid search (on branch `exp/hybrid` only) |
 | `src/cee/retrieve/planner.py` | Question planner: aspects, sub-questions (firms x aspects) |
 | `src/cee/answer/` | Per-firm extraction (map), evidence matrix, reduce call, citation and number checks; providers mock / anthropic / openai / deepseek |
 | `src/cee/ask.py` | The end-to-end pipeline, logs every query |
