@@ -73,28 +73,40 @@ Page "Architecture" (#270; replaced the Design component gallery)
   inline HTML and CSS only: no script, no network fetch, no firm figures
 ```
 
-## Demo mode (#299)
+## Demo mode (#299, #301)
 
-For on-site demos: the Ask page replays a prepared answer for one of the 30 eval questions (Q1-Q30), with no model
-call, no search and no `cee.ask.ask` at demo time. Live mode is unchanged.
+For on-site demos: the Ask page replays a stored answer for one of the 30 eval questions (Q1-Q30), with no model
+call, no search and no `cee.ask.ask` at demo time. Live mode is unchanged. Apart from the toggle and the question box,
+the page is identical to live mode (#301): no visible text says "demo", "prepared" or "replay".
 
-- **Switch.** A small, muted "Demo" toggle at the bottom of the sidebar (after the filters). It starts on with
-  `?demo=1` in the address or `CEE_DEMO=1` (`scripts/run_demo.ps1` / `scripts/run_demo.sh` set it and
-  `LLM_PROVIDER=mock`). Filters are ignored while it is on (the sidebar says so).
-- **Question.** A dropdown of the 30 prepared questions fills the question box; typed text is matched to the closest
-  one (id such as `Q4`, exact text, or close wording: `difflib` ratio or content-word overlap of at least 0.6).
-  Text with no close match gets "Demo mode answers the prepared question set only ..." and nothing is replayed.
-- **Replay.** Ask draws the live layout in the live order: progress bar and step trace through `STAGES`, the plan
-  line, the evidence cards one by one, then the answer above the evidence: a heading for the expected behavior, a
-  narrative markdown answer (direct answer, then Comparison / Trend as the evidence allows, then Caveats and gaps)
-  whose `[n]` footnotes jump to evidence card n, then the code's caveat and gap boxes. Each card's chip opens the
-  stored passage (`?chunk=`). The whole replay takes 5 s or less (stages add up to about 3.6 s). The footer says it
-  is a prepared answer and that 0 model calls are made. A rerun redraws it from `st.session_state["last_answer_demo"]`.
+- **Switch.** A small, muted "Demo" toggle pinned to the bottom-left corner of the window (`position:fixed` on
+  `.st-key-cee-demo`, drawn in the main area so it stays put when the sidebar is collapsed). No help icon, no caption.
+  It starts on with `?demo=1` in the address or `CEE_DEMO=1` (`scripts/run_demo.ps1` / `scripts/run_demo.sh` set it
+  and `LLM_PROVIDER=mock`; prefer them, the address shows `?demo=1`). Filters stay visible and are silently ignored.
+- **Question.** The live "Question" text box becomes one combo box with the same label, place and placeholder
+  (`st.selectbox(accept_new_options=True)`): typeable, with a dropdown of the 30 questions. A listed question fills
+  the box and Ask runs it. Typed text committed with Enter runs at once (no Ask click needed); it is matched to the
+  closest question (id such as `Q4`, exact text, or close wording: `difflib` ratio or content-word overlap of at least
+  0.6). Text with no close match gets live's no-evidence result ("No evidence" and the box "No stored document matches
+  this question and no covered firm is named."). Escape or Tab without Enter discards typed text (Streamlit's combo
+  box).
+- **Replay.** Ask draws the live layout in the live order with live wording: progress bar and step trace through
+  `STAGES` ("Synthesizing the answer from the evidence matrix (deepseek, one call)", "Saving the query: query #N"),
+  the plan line, the evidence cards one by one, then the answer above the evidence: a heading for the expected
+  behavior, a narrative markdown answer (direct answer, then Comparison / Trend as the evidence allows, then Caveats
+  and gaps) whose `[n]` footnotes jump to evidence card n, then the code's caveat and gap boxes. Each card's chip
+  opens the stored passage (`?chunk=`). The whole replay takes 5 s or less. The footer has live's fields (`Query #N |
+  firms | filters | passages found | model: deepseek | LLM called: True`; N is the next `query_log` number, read
+  only) and live's feedback form, which answers as live's but stores nothing. A rerun redraws it from
+  `st.session_state["last_answer_demo"]`.
 - **Fixture.** `src/cee/app/demo/fixture.json`, built once offline by `scripts/build_demo_fixture.py` from the W12 fts
   run (`docs/results/w12-latency/b-fts/`, evidence matrix cells and their chunk ids) and the stored chunks (snapshot
-  `corpus-2026-11-19`; the fixture holds passage excerpts, ADR-007), with one Claude Opus call per question. Code
-  checks that every `[n]` resolves to a card of that question and every number in an answer appears in its cards.
-  The answers are a show-the-target artifact, not a scored result. Plan: `plans/0299-demo-mode.md`.
+  `corpus-2026-11-19`; the fixture holds passage excerpts, ADR-007), with one Claude Opus call per question. Answers
+  are about 150-220 words, hard cap 250 (#301). The builder rejects a build where an `[n]` does not resolve, a
+  number is not in the cards, an answer is over 250 words or holds a web address, or a shown fixture text (stage
+  lines, plan line) says demo / prepared / replay; the only allowance is the W12 planner's verbatim aspect wording
+  (Q21 a9 "most prepared"). The answers are a show-the-target artifact, not a scored result. Plans:
+  `plans/0299-demo-mode.md`, `plans/0301-demo-polish.md`.
 
 ## Acceptance
 
@@ -154,9 +166,10 @@ call, no search and no `cee.ask.ask` at demo time. Live mode is unchanged.
   (another click interrupted the run).
 - Architecture page: every module of the diagram shows its explanation on hover and on keyboard
   focus, and the list under the diagram holds the same text (#270).
-- Demo mode (#299): with the toggle on, a prepared question replays plan, evidence cards and a cited narrative answer
-  in 5 s or less with no model call; an unprepared question gets the "prepared question set only" message; with it
-  off, the Ask page is the live one.
+- Demo mode (#299, #301): with the toggle on (bottom-left corner, the only visible sign), one of the 30 questions
+  replays plan, evidence cards and a cited narrative answer (at most 250 words) in 5 s or less with no model call; a
+  question with no close match gets live's "No evidence" result; no visible text says demo, prepared or replay; with
+  it off, the Ask page is the live one.
 - Screenshot of each page attached to the PR.
 
 ## Linked questions
