@@ -48,26 +48,28 @@ to the bottom-left corner of the window. Fixture answers are regenerated at abou
 6. **Tests, spec, recipe**, then verify-cee `ask-demo` + `ask-progress` (mock, snapshot `corpus-2026-11-19`).
 
 ## Acceptance
-- [ ] AppTest, demo on, after a replay (pick a question, click Ask, then scan all page text incl. status trace, plan
+- [x] AppTest, demo on, after a replay (pick a question, click Ask, then scan all page text incl. status trace, plan
   line, answer and footer) and after the no-match path (unrelated text, Ask, scan): no `\b(demo|prepared|replay\w*)\b` except the
   toggle label. Excluded as data: only fixture question texts and card passages (plus the W12 sub-question
   allowance of step 3).
-- [ ] Test: no `\b(demo|prepared|replay\w*)\b` in any `stages[*].text`, `plan_text` or `log` of `fixture.json` (step 3 allowance).
-- [ ] AppTest, demo on: no "Prepared question" widget; the one question widget is a selectbox labelled "Question"
+- [x] Test: no `\b(demo|prepared|replay\w*)\b` in any `stages[*].text`, `plan_text` or `log` of `fixture.json` (step 3 allowance).
+- [x] AppTest, demo on: no "Prepared question" widget; the one question widget is a selectbox labelled "Question"
   with `accept_new_options`; a listed option replays; new text (see gap 2) is matched or gets the live refuse text.
-- [ ] Test: every `answer_md` <= 250 words; every `[n]` resolves; every number is in the cards; replay <= 5 s.
-- [ ] Q4, Q27, Q30 traps and Q24, Q25, Q28, Q29 gap behavior kept (read by me, plus >= 5 others).
-- [ ] Sonnet spot-check of all 30: no unsupported claim; Q18 fixed. Report in `.eval-runs/demo-fixture/review/`.
-- [ ] verify-cee `ask-demo` PASS with screenshots: toggle bottom-left (sidebar open and collapsed), dropdown open,
+- [x] Test: every `answer_md` <= 250 words; every `[n]` resolves; every number is in the cards; replay <= 5 s.
+- [x] Q4, Q27, Q30 traps and Q24, Q25, Q28, Q29 gap behavior kept (read by me, plus >= 5 others).
+- [~] Sonnet spot-check of all 30: Q18, Q20, Q27 fixed by re-run; 11 minor findings left (re-run budget used), listed
+  in the PR. Report: `.eval-runs/demo-fixture/review/301-sonnet-spot-check.md`.
+- [x] verify-cee `ask-demo` PASS with screenshots: toggle bottom-left (sidebar open and collapsed), dropdown open,
   typed input matched, replay <= 5 s, full page with no demo wording. `ask-progress` PASS. `gh pr checks` green.
 
 ## Paid calls
-Claude Opus `claude-opus-5-5` via the builder (`--provider anthropic`, `max_retries=0`): 1 call per question, Q1-Q30,
-prompt `demo-3` = **30 calls**, plus at most **6 re-runs** (answers fixed after review or over the cap) -> total
-<= 36. Why: the mock cannot write or judge narrative answers. A mock dry run of the whole builder comes first. Raw
-request + response per call in `.eval-runs/demo-fixture/` (`raw/<qid>-demo-3.json`, `calls.jsonl`), tokens and cost
-logged, reused never re-rolled. Sonnet spot-check runs as an agent (no API key). Approved by the user 2026-11-29.
-Zero calls at demo time.
+Claude Opus `claude-opus-5-5` via the builder (`--provider anthropic`, `max_retries=0`). Planned and approved:
+prompt `demo-3` for Q1-Q30 = 30 calls, then (TL approval 2026-11-29, issue comment 7268924506, after 25/30 came back
+over the cap) prompt `demo-4` for the 25 over-cap questions = 25 calls, plus at most 3 review re-runs. Made: **58
+calls** (30 `demo-3` + 25 `demo-4` + 3 `demo-5` for Q18, Q20, Q27), **$3.67** ($1.85 + $1.63 + $0.19). Why: the mock
+cannot write or judge narrative answers; a mock dry run of the whole builder came first. Raw request + response per
+call in `.eval-runs/demo-fixture/raw/<qid>-<prompt>.json`, runs in `calls.jsonl`; reused, never re-rolled. Sonnet
+spot-check ran as an agent (no API key). Zero calls at demo time.
 
 ## Gaps found (read-only checks, 2026-11-29)
 1. `.venv` Streamlit is 1.64.0; `st.selectbox` has `accept_new_options: bool = False`. OK.
@@ -95,3 +97,15 @@ Zero calls at demo time.
   Citations, numbers and tell words all pass, but 25/30 answers are over the 250-word cap (239-308, mean 266; was
   294-406, mean 358), so the builder rejected the build (`fixture-rejected-demo-3.json`). Fixing 25 needs more than
   the 6 planned re-runs: stopped and asked for approval of a stricter `demo-4` re-run of the 25.
+- 2026-11-29 22:40 - TL approved `demo-4` for the 25 (+3 review re-runs); user asked for live's footer fields and
+  feedback form (writes nothing) and Enter on typed text to run at once: built, with tests (1427 passed).
+- 2026-11-29 22:41 - `demo-4` run: 25 calls, $1.63; all 30 pass the checks (151-250 words, mean 217); the 5 `demo-3`
+  answers kept. A markdown link copied from a passage (Q26) is now reduced to its text by the builder (no web address
+  in an answer, ground rule 2).
+- 2026-11-29 22:46 - Sonnet spot-check of all 30: 16 PASS, 14 FAIL (Q27 substantive: a UBS sentence read as Merrill's;
+  Q18 still generalised; Q20 an unsupported "none uses under-40"; 11 minor). Re-ran Q18, Q20, Q27 with `demo-5`
+  (3 calls, $0.19); my read of the three agrees they are fixed. I read Q4, Q18, Q27, Q30, Q24, Q25, Q28, Q29, Q1, Q12,
+  Q17, Q22, Q26: traps keep to Merrill with the GWIM caveat, gap questions open on what is not disclosed.
+- 2026-11-29 22:53 - verify-cee ask-demo PASS + ask-progress PASS on 89d914c (`.verify-runs/20261129-225303-89d914c`):
+  toggle bottom-left with the sidebar open and collapsed, dropdown open, typed question matched in 4.6 s, Q4 in 4.4 s,
+  no tell words on the full page, footer as live, feedback answered and not stored.
