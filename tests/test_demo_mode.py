@@ -452,3 +452,14 @@ def test_picking_a_listed_question_waits_for_ask(demo_app, monkeypatch):
     assert "last_answer_demo" not in at.session_state
     at.button[0].click().run()
     assert at.session_state["last_answer_demo"][0] == "Q4"
+
+
+def test_enter_after_a_pick_script_is_on_the_page_and_hidden(demo_app):
+    """#303: the hidden "Add:" row was the way round Streamlit's ignored first Enter after a mouse pick; the page now
+    carries a script (in a container hidden by CSS) that clears that flag after a pick, so Enter runs typed text."""
+    from cee.app import components as ui
+    from cee.app.views.ask_page import DEMO_ENTER_JS
+    at = demo_app.run()
+    assert any(DEMO_ENTER_JS.strip() in h.proto.body for h in at.get("html"))
+    assert ".st-key-cee-demo-js{display:none}" in ui.CSS
+    assert '[data-key="__creatable__"]' in str(ui.CSS)

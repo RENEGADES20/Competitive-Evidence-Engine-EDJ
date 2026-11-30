@@ -18,6 +18,9 @@ logs, eval reports, run caches and raw outputs keep the provider. Nothing else o
 - `src/cee/app/components.py` - CSS hides Streamlit's new-option row
   (`[role=option][data-key="__creatable__"]`, Streamlit 1.64 Selectbox) and the dropdown when it is the only row.
   Enter commits the typed text in Streamlit's own key handler whether the row shows or not.
+- `src/cee/app/views/ask_page.py` (added during work) - `DEMO_ENTER_JS`: after a mouse pick, one synthetic Enter
+  clears Streamlit's "selection just happened" flag, which otherwise swallows the next Enter on typed text (the
+  "Add:" click was the way round it); in a container hidden by CSS (`.st-key-cee-demo-js`).
 - `src/cee/app/demo/fixture.json` - string rewrite only (no calls): " (deepseek, one call)" -> " (one call)" in
   `plan_text` and `stages[*].text` (90 strings). Data fields (`provider`, `writer`, `source_run`) stay.
 - `scripts/build_demo_fixture.py` - same texts at build time; the fixture check also rejects provider words in
@@ -36,10 +39,10 @@ logs, eval reports, run caches and raw outputs keep the provider. Nothing else o
 5. verify-cee `ask-demo` + `ask-progress` (mock, snapshot `corpus-2026-11-19`); recipes and spec updated.
 
 ## Acceptance
-- [ ] AppTest: after a live mock Ask and after a demo replay, the page text (corpus data such as card passages and
+- [x] AppTest: after a live mock Ask and after a demo replay, the page text (corpus data such as card passages and
   question texts removed, as in #301) has no `deepseek`, `anthropic`, `openai`, `claude`, `mock`, `model:` or a
   model id.
-- [ ] Test + builder check: no provider word in any fixture `stages[*].text`, `plan_text` or `log`.
+- [x] Test + builder check: no provider word in any fixture `stages[*].text`, `plan_text` or `log`.
 - [ ] verify-cee `ask-demo` PASS: screenshot of typed text in the combo box with no visible "Add:", Enter runs the
   replay, full-page scan finds no provider name.
 - [ ] verify-cee `ask-progress` PASS (live, mock): trace lines have no provider name.
@@ -55,3 +58,9 @@ provider's error message) is unchanged: it shows only when a call fails.
 ## Progress log
 - 2026-11-29 23:20 - plan written; branch `tl/303-hide-provider` from main 29f7f9f; DB up to date (corpus-2026-11-19).
   Plan review skipped (no risk items: no paid calls, schema, ADR or data deletion).
+- 2026-11-29 23:25 - live texts, footers, fixture rewrite (90 strings, word diff shows only "deepseek, " removed),
+  builder check, CSS, tests; full pytest 1460 passed. ask-progress PASS; ask-demo FAIL at Enter on typed text after
+  a mouse pick: Streamlit 1.64 swallows the first Enter after a pick (internal flag, also on main; the visible "Add:"
+  click hid it). Reproduced in the browser (1st Enter nothing, 2nd runs).
+- 2026-11-29 23:31 - fix: `DEMO_ENTER_JS` (synthetic Enter after a pick clears the flag); browser repro now runs on
+  the 1st Enter; test added.

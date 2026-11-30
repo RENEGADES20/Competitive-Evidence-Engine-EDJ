@@ -121,6 +121,7 @@ CSS = f"""
 [data-testid="stSelectboxVirtualDropdown"] [role="presentation"]:has(> [data-key="__creatable__"]){{display:none}}
 [data-testid="stSelectboxVirtualDropdown"] [role="listbox"] > [role="presentation"]:has([data-key="__creatable__"]){{margin-bottom:-40px}}
 [data-testid="stSelectboxVirtualDropdown"]:has([data-key="__creatable__"][aria-posinset="1"]){{display:none}}
+.st-key-cee-demo-js{{display:none}}
 .st-key-cee-demo:hover{{opacity:1}} .st-key-cee-demo label p{{font-size:.72rem !important;color:{MUTED} !important}}
 .st-key-cee-demo-answer{{color:{INK};font-size:1.02rem;line-height:1.7;margin:.4rem 0 .9rem}}
 .st-key-cee-demo-answer h3{{font-size:1.02rem;font-weight:700;margin:1rem 0 .3rem;padding:0}}

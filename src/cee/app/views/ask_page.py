@@ -485,6 +485,19 @@ def has_failed_calls(r: Result | None) -> bool:
 
 DEMO_KEY = "demo_mode"   # #299: the Demo toggle (default from ?demo=1 or CEE_DEMO=1)
 DEMO_QUESTION_KEY = "demo_question"   # #301: the combo box that stands in for the Question box in demo mode
+# #303: Streamlit 1.64's combo box sets an internal "selection just happened" flag when an option is picked and clears it
+# on the next Enter, which it then ignores, so after a mouse pick the first Enter on newly typed text did nothing (the
+# hidden "Add:" row used to be the way round it). After a mouse pick this sends one Enter to the box, which only clears
+# the flag: the box's value already equals the pick, so nothing is committed. Runs once per page (window flag).
+DEMO_ENTER_JS = """<script>
+(() => { if (window.__ceeEnterFix) return; window.__ceeEnterFix = true;
+  document.addEventListener('click', (ev) => {
+    if (!ev.isTrusted || !ev.target.closest('[data-testid="stSelectboxVirtualDropdown"] [role="option"]')) return;
+    setTimeout(() => { const box = document.querySelector('.st-key-demo_question input');
+      if (box) box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', bubbles: true})); }, 60);
+  }, true);
+})();
+</script>"""
 # The live page's wording, shared by both modes so they cannot drift apart (#301)
 ASK_CAPTION = ("Ask a question in plain English about Morgan Stanley, Schwab, Edward Jones, Merrill or "
                "Raymond James. Every point in the answer links to the stored document it comes from; "
@@ -554,6 +567,8 @@ def demo_page(filters: dict | None = None) -> None:
                                 accept_new_options=True, placeholder=ASK_PLACEHOLDER, on_change=_on_demo_commit)
         asked = st.button("Ask", type="primary")
         asked = bool(st.session_state.pop("demo_auto_ask", False)) or asked
+    with st.container(key="cee-demo-js"):   # #303: hidden by CSS; the script only (see DEMO_ENTER_JS)
+        st.html(DEMO_ENTER_JS, unsafe_allow_javascript=True)
     with right:
         s = ui.corpus_stats()
         ui.snapshot_card(s["snapshot"], [("DOCUMENTS", f"{s['docs']:,}"), ("PASSAGES", f"{s['chunks']:,}"),
