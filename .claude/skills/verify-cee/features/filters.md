@@ -24,6 +24,8 @@ Preconditions: baseline.
 
 - **Search mode.** The sidebar shows **Search mode** with Exact match and Smart search; on `main` both
   options are disabled; each has a "?" and the Smart search tooltip names the `exp/hybrid` branch.
+- **Hover each "?".** Two different sentences: Exact match = keyword search; Smart search = keywords plus
+  meaning (a small local AI model).
 - **Set.** In the sidebar pick `RJF` in Firms, type `2026-01-01 – 2026-06-30` in Date range
   and press Enter, type `advisor` in Keywords and press Enter.
 - **Ask.** "What do the firms say about advisor recruiting?" (names no firm). Wait for "LLM called:".

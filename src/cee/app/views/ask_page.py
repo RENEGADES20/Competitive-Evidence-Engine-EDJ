@@ -506,17 +506,20 @@ ASK_CAPTION = ("Ask a question in plain English about Morgan Stanley, Schwab, Ed
 # Smart search (keywords + meaning) exists; it runs on the exp/hybrid branch (README, "Hybrid search").
 MODE_LABELS = {"fts": "Exact match", "hybrid": "Smart search"}
 # One sentence per option, shown on hover over its "?" (the details are in the README)
-MODE_TIPS = {"fts": "Finds passages that use the words of your question.",
-             "hybrid": "Also finds passages that say the same thing in other words. On the exp/hybrid branch."}
+MODE_TIPS = {"fts": "Keyword search: finds passages that contain the words of your question.",
+             "hybrid": "Keywords plus meaning: a small local AI model also finds passages that say it in other "
+                       "words. On the exp/hybrid branch."}
 
 
 def mode_tips_css(tips: list[str]) -> str:
     """A small "?" after each Search mode option and a one-sentence tooltip on hover (CSS only; option n gets
-    tips[n]). The radio has key "search_mode", so its container carries the class st-key-search_mode."""
+    tips[n]). The radio has key "search_mode", so its container carries the class st-key-search_mode. Each option
+    sits in its own wrapper div under the radiogroup, so option n is the radiogroup's n-th child."""
     def q(text: str) -> str:
         return text.replace("\\", "").replace('"', "'")
     rules = "".join(
-        f'.st-key-search_mode [data-testid="stRadioOption"]:nth-of-type({i}):hover::before{{content:"{q(t)}"}}'
+        f'.st-key-search_mode [role="radiogroup"] > :nth-child({i}) [data-testid="stRadioOption"]:hover::before'
+        f'{{content:"{q(t)}"}}'
         for i, t in enumerate(tips, start=1))
     return ("<style>"
             '.st-key-search_mode [data-testid="stRadioOption"]{position:relative;cursor:help}'
@@ -524,7 +527,7 @@ def mode_tips_css(tips: list[str]) -> str:
             "align-items:center;justify-content:center;width:14px;height:14px;margin-left:6px;border:1px solid "
             "currentColor;border-radius:50%;font-size:10px;line-height:1;opacity:.55}"
             '.st-key-search_mode [data-testid="stRadioOption"]:hover::before{position:absolute;left:0;top:100%;'
-            "z-index:20;width:200px;padding:6px 8px;border-radius:6px;background:#1C2321;color:#F5F5F4;"
+            "z-index:20;pointer-events:none;width:200px;padding:6px 8px;border-radius:6px;background:#1C2321;color:#F5F5F4;"
             "font-size:12px;line-height:1.35;white-space:normal;box-shadow:0 6px 16px rgba(0,0,0,.18)}"
             + rules + "</style>")
 
