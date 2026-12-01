@@ -981,6 +981,14 @@ def feature_filters(page, base, rec, ctx):
           and "Switch to that branch" not in text)
     rec.step("Look at the sidebar's Search mode", "switch shown, a ? on each option, no long note; locked on main", ok,
              f"locked={locked}, branch tip={branch_hint}, marks={marks}")
+    tips = []
+    for opt in side.locator("[data-testid='stRadioOption']").all():
+        opt.hover(force=True)   # main: the options are disabled, a real mouse still shows the tip
+        tips.append(opt.evaluate("o => getComputedStyle(o, '::before').content"))
+    page.mouse.move(700, 450)
+    ok = len(tips) == 2 and len(set(tips)) == 2 and all(len(t) > 10 for t in tips) and "meaning" in tips[1]
+    rec.step("Hover each option's ?", "two different one-sentence tips; Smart search names what it adds", ok,
+             f"tips={tips}")
     side.locator("[data-testid='stMultiSelect'] input").click()
     page.get_by_role("option", name=re.compile(rf"^{FILTER_FIRM} ")).click()
     page.keyboard.press("Escape")
