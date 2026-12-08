@@ -1,6 +1,7 @@
 # Demo mode: replay stored answers, with no visible sign but the toggle
 
-With the small, muted "Demo" toggle on (pinned to the window's bottom-left corner; on from the start with `?demo=1` or
+With the small, muted "Demo" toggle on (the last item in the sidebar, out of sight while the sidebar is closed; on
+from the start with `?demo=1` or
 `CEE_DEMO=1`), the Ask page answers only the 30 eval questions, and looks exactly like live mode apart from the toggle
 and the question box. The "Question" box becomes one combo box (same label and place): typeable, with a dropdown of
 the 30 questions. Ask replays the stored run in the live layout and order with live wording: progress bar and step
@@ -12,8 +13,13 @@ with no close match gets live's "No evidence" result. No visible text says demo,
 
 ## Sub-features
 
-- `demo-toggle`: the toggle is `position:fixed` in the bottom-left corner (left and bottom gap <= 24 px), muted
-  (opacity < 1), on with `?demo=1`, and stays in the corner with the sidebar collapsed.
+- `demo-toggle`: the toggle is in the sidebar with no sidebar widget below it, muted (opacity < 1), on with
+  `?demo=1`, and off screen with the sidebar collapsed.
+- `phone-sidebar`: at 390x844 the sidebar starts closed (toggle not on screen); the top-left button opens it; a left
+  swipe on it closes it (`components.SWIPE_JS`).
+- `phone-evidence`: at 390x844 no evidence chip's source id is squeezed (at least 100 px wide, at most 2 lines: a
+  long id such as `MER-PR-web-advisor-development-program#0` breaks once at a hyphen) and the chip stays inside its
+  card (the tier label may wrap under the id).
 - `demo-combo`: the only question widget is a combo box labelled "Question" (no other text box in the main area);
   its dropdown lists the questions without ids.
 - `demo-progress`: during the replay the progress bar and the plan line show before any answer; the evidence cards
@@ -40,7 +46,7 @@ with no close match gets live's "No evidence" result. No visible text says demo,
 ## How to get to it (user POV)
 
 - Open the app with `?demo=1` (or start it with `scripts/run_demo.ps1` / `scripts/run_demo.sh`), or switch on the
-  "Demo" toggle in the bottom-left corner. Pick a question from the "Question" dropdown and click Ask, or type a
+  "Demo" toggle at the bottom of the sidebar (open it from the top-left button on a phone). Pick a question from the "Question" dropdown and click Ask, or type a
   question and press Enter (it runs at once).
 
 ## Driving it
@@ -48,8 +54,11 @@ with no close match gets live's "No evidence" result. No visible text says demo,
 Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committed).
 
 - Open `<base>?demo=1`, wait for "No question yet". The toggle (`.st-key-cee-demo`) is checked, its opacity below 1,
-  `position:fixed`, within 24 px of the left and bottom edges (screenshot: toggle bottom-left, sidebar open).
-- Collapse the sidebar: the toggle is still visible in the same corner (screenshot: sidebar collapsed). Expand again.
+  inside the sidebar with no other sidebar widget below it (screenshot: sidebar open, toggle at its bottom).
+- Collapse the sidebar: the toggle is off screen (screenshot: sidebar collapsed).
+- Phone size 390x844, reload `?demo=1`: the sidebar is closed and the toggle off screen; click the top-left button:
+  the toggle shows; dispatch a left swipe (touchstart at x=250, touchend at x=120) on the sidebar: it closes
+  (screenshot). Back to the default size, sidebar open.
 - Click the Question box: label "Question", no other text box in the main area, the dropdown open with the first
   question first and no `Qn` ids (screenshot: the dropdown open). Escape.
 - Type Q4's text and choose it in the list; click Ask (the driver stores `performance.now()` just before). As soon as
@@ -59,6 +68,8 @@ Preconditions: baseline; `src/cee/app/demo/fixture.json` present (it is committe
   the card count matches the fixture (screenshot of the answer). Click the first footnote: `:target` is that card.
 - Scroll to the top and scan the page text (screenshot: the full page, no demo wording and no provider or model
   name; #303).
+- Phone size 390x844: every `.cee-claim .cee-chip` id is at least 100 px wide and at most 2 lines high, and the
+  chip's right edge is inside its card (screenshot). Back to the default size.
 - Q4's page shows the caveat "GWIM is not Merrill".
 - Open the trace: no line names a provider or model; the footer reads `Query #N | firms | filters | N passages
   found | LLM called: True` (no model field).

@@ -1470,31 +1470,60 @@ def feature_ask_demo(page, base, rec, ctx):
     toggle = page.locator(".st-key-cee-demo")
     vp = page.viewport_size
 
-    def corner() -> dict:
-        return toggle.evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return "
-                               "{o: s.opacity, pos: s.position, x: r.left, bottom: window.innerHeight - r.bottom, "
-                               "visible: r.width > 0 && r.height > 0}; }")
-    c = corner()
+    def place() -> dict:
+        # where the toggle is: inside the sidebar, below every other sidebar widget, on screen or not
+        return toggle.evaluate(
+            "e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e), sb = e.closest('[data-testid=\"stSidebar\"]');"
+            " const others = sb ? [...sb.querySelectorAll('[data-testid=\"stElementContainer\"], [data-testid=\"stHeading\"]')]"
+            "   .filter(x => !e.contains(x) && x.getBoundingClientRect().height > 0) : [];"
+            " const below = others.filter(x => x.getBoundingClientRect().top > r.top + 1).length;"
+            " return {o: s.opacity, in_sidebar: !!sb, below: below, on_screen: r.right > 0 && r.width > 0}; }")
+    sidebar_state = "document.querySelector('[data-testid=\"stSidebar\"]').getAttribute('aria-expanded')"
+    c = place()
     checked = toggle.locator("input[type=checkbox]").is_checked()
-    in_corner = c["pos"] == "fixed" and c["x"] <= 24 and 0 <= c["bottom"] <= 24 and c["visible"]
     rec.step("Open the app with ?demo=1 (sidebar open)",
-             "the Demo toggle is on, muted (opacity < 1), pinned to the window's bottom-left corner",
-             checked and float(c["o"]) < 1 and in_corner,
-             f"checked={checked}, opacity={c['o']}, position={c['pos']}, left={c['x']:.0f}px, "
-             f"bottom gap={c['bottom']:.0f}px, viewport={vp}")
+             "the Demo toggle is on, muted (opacity < 1), the last item in the sidebar",
+             checked and float(c["o"]) < 1 and c["in_sidebar"] and c["below"] == 0 and c["on_screen"],
+             f"checked={checked}, opacity={c['o']}, in sidebar={c['in_sidebar']}, widgets below it={c['below']}, "
+             f"viewport={vp}")
     page.locator("[data-testid='stSidebar']").hover()
     page.locator("[data-testid='stSidebarCollapseButton'] button, "
                  "[data-testid='stSidebar'] [data-testid='stBaseButton-headerNoPadding']").first.click()
-    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
-                           ".getAttribute('aria-expanded') === 'false'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_function(f"() => {sidebar_state} === 'false'", timeout=RENDER_TIMEOUT_S * 1000)
     page.wait_for_timeout(600)   # the slide-out animation
-    c2 = corner()
-    rec.step("Collapse the sidebar", "the toggle stays in the same corner, visible",
-             c2["visible"] and c2["x"] <= 24 and 0 <= c2["bottom"] <= 24 and abs(c2["x"] - c["x"]) < 2,
-             f"left={c2['x']:.0f}px, bottom gap={c2['bottom']:.0f}px, visible={c2['visible']}")
+    c2 = place()
+    rec.step("Collapse the sidebar", "the toggle goes with it: nothing of it on screen",
+             not c2["on_screen"], f"on screen={c2['on_screen']}")
+    # phone size: the sidebar starts closed (no toggle in sight); it opens from the top-left button and a left
+    # swipe on it closes it again
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base + "?demo=1")
+    wait_for_text(page, [DEMO_EMPTY], "the Ask page")
+    page.wait_for_timeout(600)
+    p0 = (page.evaluate(f"() => {sidebar_state}"), place()["on_screen"])
     page.locator("[data-testid='stExpandSidebarButton']").first.click()
-    page.wait_for_function("() => document.querySelector('[data-testid=\"stSidebar\"]')"
-                           ".getAttribute('aria-expanded') === 'true'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_function(f"() => {sidebar_state} === 'true'", timeout=RENDER_TIMEOUT_S * 1000)
+    page.wait_for_timeout(600)
+    p1 = place()["on_screen"]
+    page.evaluate("() => { const sb = document.querySelector('[data-testid=\"stSidebar\"]');"
+                  " const el = sb.querySelector('label, p') || sb;"
+                  " const t = (x, y) => new Touch({identifier: 1, target: el, clientX: x, clientY: y});"
+                  " el.dispatchEvent(new TouchEvent('touchstart', {bubbles: true, touches: [t(250, 400)], changedTouches: [t(250, 400)]}));"
+                  " el.dispatchEvent(new TouchEvent('touchend', {bubbles: true, touches: [], changedTouches: [t(120, 410)]})); }")
+    page.wait_for_timeout(800)
+    p2 = page.evaluate(f"() => {sidebar_state}")
+    rec.step("Phone size (390x844): open ?demo=1, open the sidebar from the top-left button, swipe it left",
+             "on arrival the sidebar is closed and the toggle is not on screen; opened, the toggle is at its bottom; "
+             "the left swipe closes the sidebar",
+             p0 == ("false", False) and p1 and p2 == "false",
+             f"on arrival sidebar expanded={p0[0]}, toggle on screen={p0[1]}; after the button toggle on screen={p1}; "
+             f"after the swipe sidebar expanded={p2}")
+    page.set_viewport_size(vp)
+    page.goto(base + "?demo=1")
+    wait_for_text(page, [DEMO_EMPTY], "the Ask page")
+    if page.evaluate(f"() => {sidebar_state}") != "true":
+        page.locator("[data-testid='stExpandSidebarButton']").first.click()
+        page.wait_for_function(f"() => {sidebar_state} === 'true'", timeout=RENDER_TIMEOUT_S * 1000)
     page.wait_for_timeout(600)
     combo = demo_combo(page)
     label = combo.get_attribute("aria-label")
@@ -1558,6 +1587,22 @@ def feature_ask_demo(page, base, rec, ctx):
              "wording",
              not found and not named and "How this answer was built" in trace,
              f"tell words={found}; provider names={named}; trace label={trace.split(chr(10))[-1][:80]!r}")
+    # phone size: no source id is squeezed into a narrow column (the #-before bug: 45 px wide, 6 lines); a long id
+    # may break once at a hyphen; every chip stays inside its card
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(800)
+    chips = page.evaluate(
+        "() => [...document.querySelectorAll('.cee-claim .cee-chip')].map(ch => {"
+        " const id = ch.querySelector('a, .id'), card = ch.closest('.cee-claim').getBoundingClientRect();"
+        " const lh = parseFloat(getComputedStyle(id).lineHeight) || 20;"
+        " return {lines: Math.round(id.getBoundingClientRect().height / lh), width: id.getBoundingClientRect().width,"
+        "         inside: ch.getBoundingClientRect().right <= card.right + 1}; })")
+    bad = [i for i, c in enumerate(chips) if c["lines"] > 2 or c["width"] < 100 or not c["inside"]]
+    rec.step("Phone size (390x844): look at the evidence cards",
+             "every source id at least 100 px wide and at most 2 lines (a long id breaks at a hyphen), every chip "
+             "inside its card (the tier label may sit on its own line)",
+             bool(chips) and not bad, f"chips={len(chips)}, not fitting={bad}")
+    page.set_viewport_size(vp)
     lines = open_trace(page)
     names_in_trace = provider_words(" | ".join(lines), data)
     rec.step("Open the trace (#303)", "every step line, the plan line too, names no provider or model",
