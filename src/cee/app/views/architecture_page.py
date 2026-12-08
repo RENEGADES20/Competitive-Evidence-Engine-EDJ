@@ -16,6 +16,7 @@ from cee.app.architecture import EDGES, KINDS, MODULES, PRINCIPLE, Module
 # Layout: four columns (corpus, find, read, write), nodes stacked top to bottom.
 NODE_W, NODE_H, COL_X, ROW_Y0, ROW_DY = 200, 66, (10, 270, 530, 790), 44, 96
 CANVAS_W, CANVAS_H = 1000, 420
+STACK_W = 560   # below this container width (phones) the boxes stack in one column instead of the scaled canvas
 PLACE = {"S": (0, 0), "I": (0, 1), "DB": (0, 2),
          "Q": (1, 0), "R": (1, 1), "P": (1, 2), "F": (1, 3),
          "X": (2, 0), "C": (2, 1), "M": (2, 2),
@@ -112,6 +113,21 @@ def css(t: dict) -> str:
 .arch-list li{{margin:.15rem 0 .7rem}}
 .arch-list .k{{font:700 11px 'JetBrains Mono',monospace;letter-spacing:.06em;color:{t['muted']}}}
 .arch-list p{{margin:.1rem 0;font-size:14px}}
+/* Phones (below STACK_W): no scaled canvas (tiny text, cut-off columns); the boxes stack in one column, a heading
+   per stage, an arrow between steps, and a tap opens the box's explanation in place. */
+@container (max-width:{STACK_W - 1}px){{
+ .arch{{zoom:1;width:auto;height:auto}}
+ .arch .grp,.arch .edge{{display:none}}
+ .arch-node{{position:relative;left:auto !important;top:auto !important;width:auto;height:auto;margin:0 0 26px;padding:8px 12px}}
+ .arch-node[data-group]{{margin-top:34px}} .arch-node[data-group].first{{margin-top:32px}}
+ .arch-node[data-group]::before{{content:attr(data-group);position:absolute;left:0;top:-24px;white-space:nowrap;
+  font:600 10.5px 'JetBrains Mono',monospace;letter-spacing:.02em;color:{t['muted']}}}
+ .arch-node:not(.last)::after{{content:'';position:absolute;left:50%;bottom:-20px;width:2px;height:14px;margin-left:-1px;
+  background:{t['ink']}}}
+ .arch-tip,.arch-tip.up,.arch-tip.left{{position:static;display:none;visibility:visible;opacity:1;width:auto;margin:8px 0 2px;
+  box-shadow:none;pointer-events:auto}}
+ .arch-node:hover .arch-tip,.arch-node:focus .arch-tip,.arch-node:focus-within .arch-tip{{display:block}}
+}}
 </style>"""
 
 
@@ -129,7 +145,12 @@ def _tip(m: Module) -> str:
 
 def node_html(m: Module) -> str:
     x, y = _xy(m.id)
-    return (f'<div class="arch-node {KIND_CLASS[m.kind]}" id="node-{m.id}" data-module="{m.id}" '
+    col, row = PLACE[m.id]
+    rows = next(r for c, r, _ in GROUPS if c == col)
+    # stacked (phone) layout: the first box of a stage carries the stage title; the last has no arrow after it
+    group = f' data-group="{escape(GROUPS[col][2].upper())}"' if row == 0 else ""
+    edge = (" first" if row == 0 and col == 0 else "") + (" last" if row == rows - 1 else "")
+    return (f'<div class="arch-node {KIND_CLASS[m.kind]}{edge}" id="node-{m.id}" data-module="{m.id}"{group} '
             f'tabindex="0" role="button" aria-describedby="tip-{m.id}" style="left:{x}px;top:{y}px">'
             f'<span class="tag">{KIND_TAG[m.kind]}</span><b>{escape(m.label)}</b>'
             f'<span class="sub">{escape(m.sub)}</span>{_tip(m)}</div>')
@@ -176,7 +197,7 @@ def _dark() -> bool:
 def render() -> None:
     ui.eyebrow("How it works")
     st.title("Architecture")
-    st.caption("How the engine answers a question. Hover over a box, or move to it with the Tab key, to "
+    st.caption("How the engine answers a question. Hover over or tap a box, or move to it with the Tab key, to "
                "see what it does, whether AI or code does it, and the rule it enforces. The same text is "
                "listed under the diagram.")
     dark = _dark()

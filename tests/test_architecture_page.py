@@ -66,3 +66,23 @@ def test_nav_has_architecture_and_no_design_page():
         for f in (REPO / folder).rglob("*.py"):
             if f.name != Path(__file__).name:
                 assert "design_page" not in f.read_text(encoding="utf-8"), f
+
+
+def test_phone_layout_stacks_the_boxes():
+    """Below STACK_W the canvas gives way to one column: a stage title on each stage's first box, no connector
+    after each stage's last box; the rules come last so they win over the canvas rules."""
+    html = page.page_html()
+    style = html.split("</style>")[0]
+    assert f"@container (max-width:{page.STACK_W - 1}px)" in style
+    assert style.rstrip().endswith("}"), "the phone block closes"
+    assert style.index(f"(max-width:{page.STACK_W - 1}px)") > style.index(".arch-list p{")
+    for col, rows, title in page.GROUPS:
+        first = next(m for m, (c, r) in page.PLACE.items() if c == col and r == 0)
+        last = next(m for m, (c, r) in page.PLACE.items() if c == col and r == rows - 1)
+        assert re.search(rf'id="node-{first}"[^>]*data-group="{re.escape(title.upper())}"', html)
+        assert re.search(rf'class="arch-node [^"]*\blast\b[^"]*" id="node-{last}"', html)
+
+
+def test_root_disables_ios_text_inflation():
+    from cee.app import components as ui
+    assert "html{-webkit-text-size-adjust:100%" in ui.CSS.replace("{{", "{")
