@@ -1105,29 +1105,62 @@ def feature_architecture_page(page, base, rec, ctx):
              listed, f"{items.count()} items")
     figures = re.search(r"\$\s?\d|\d[\d,]*\s?(billion|million)", body, re.I)
     rec.step("Look for firm figures", "none on the page", not figures, figures.group(0) if figures else "none")
-    # phone size: the boxes stack in one column (no overlap, no sideways scroll); a tap opens the explanation in place
+    # #316 follow-up: a real phone (touch, no hover) in dark mode, as the TL's iPhone at night; then a narrow desktop
+    # window, which must keep the four-column diagram
+    phone_ctx = page.context.browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
+                                                 is_mobile=True, color_scheme="dark")
+    ph = phone_ctx.new_page()
+    shown_page, rec.page = rec.page, ph   # the phone steps' screenshots are the phone's
+    try:
+        ph.goto(base + "architecture")
+        wait_for_text(ph, ["Every module"], "the Architecture page on a phone")
+        ph.locator("#node-P").wait_for(timeout=RENDER_TIMEOUT_S * 1000)
+        ph.wait_for_timeout(800)
+        look = ph.evaluate(
+            "() => { const bg = getComputedStyle(document.querySelector('[data-testid=\"stApp\"]')).backgroundColor;"
+            " const col = s => getComputedStyle(document.querySelector(s)).color;"
+            " const text = ['.arch-principle', '.arch-legend', '.arch-list'].filter(s => col(s) === bg);"
+            " const rs = [...document.querySelectorAll('.arch-node')].map(e => e.getBoundingClientRect());"
+            " let overlap = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {"
+            "  const a = rs[i], b = rs[j]; if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap++; }"
+            " const w = document.querySelector('.arch-wrap');"
+            " return {invisible: text, overlap, down: rs.every((r, i) => i === 0 || r.top > rs[i - 1].bottom),"
+            "  sideways: w.scrollWidth > w.clientWidth + 1}; }")
+        rec.step("Phone (390x844, touch, dark mode): open Architecture",
+                 "the summary line, legend and module list are readable (not the page's own colour); the boxes stack "
+                 "top to bottom with no overlap and no sideways scroll",
+                 not look["invisible"] and look["overlap"] == 0 and look["down"] and not look["sideways"],
+                 f"text in the background colour={look['invisible']}, overlapping pairs={look['overlap']}, "
+                 f"stacked={look['down']}, sideways scroll={look['sideways']}")
+        tip_in = ("() => { const t = document.querySelector('#tip-P').getBoundingClientRect(),"
+                  " n = document.querySelector('#node-P').getBoundingClientRect();"
+                  " return t.height > 0 && t.left >= n.left && t.right <= n.right + 1 && t.bottom <= n.bottom + 1; }")
+        ph.locator("#node-P > b").tap()
+        ph.wait_for_timeout(300)
+        opened = ph.evaluate(tip_in)
+        ph.locator("#node-P > b").tap()
+        ph.wait_for_timeout(300)
+        closed = not ph.evaluate(tip_in)
+        ph.locator("#node-P > b").tap()
+        ph.wait_for_timeout(300)
+        rec.step("Phone: tap 'Plan sub-questions', tap it again, tap a third time",
+                 "the first tap opens its explanation inside the box, the second closes it, the third opens it again",
+                 opened and closed and ph.evaluate(tip_in),
+                 f"open after tap 1={opened}, closed after tap 2={closed}")
+    finally:
+        rec.page = shown_page
+        phone_ctx.close()
     vp = page.viewport_size
-    page.set_viewport_size({"width": 390, "height": 844})
+    page.emulate_media(color_scheme="dark")
+    page.set_viewport_size({"width": 500, "height": 900})
     page.wait_for_timeout(800)
-    ph = page.evaluate(
-        "() => { const rs = [...document.querySelectorAll('.arch-node')].map(e => e.getBoundingClientRect());"
-        " let overlap = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {"
-        "  const a = rs[i], b = rs[j]; if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap++; }"
-        " const w = document.querySelector('.arch-wrap');"
-        " const down = rs.every((r, i) => i === 0 || r.top > rs[i - 1].bottom);"
-        " return {overlap, down, sideways: w.scrollWidth > w.clientWidth + 1}; }")
-    page.locator("#node-P").click()
-    page.wait_for_timeout(300)
-    tap = page.evaluate("() => { const t = document.querySelector('#tip-P').getBoundingClientRect(),"
-                        " n = document.querySelector('#node-P').getBoundingClientRect();"
-                        " return t.height > 0 && t.left >= n.left && t.right <= n.right + 1 && t.bottom <= n.bottom + 1; }")
-    rec.step("Phone size (390x844): look at the diagram, tap 'Plan sub-questions'",
-             "the boxes stack top to bottom with no overlap and no sideways scroll; the tap opens its explanation "
-             "inside the box", ph["overlap"] == 0 and ph["down"] and not ph["sideways"] and tap,
-             f"overlapping pairs={ph['overlap']}, stacked={ph['down']}, sideways scroll={ph['sideways']}, "
-             f"explanation inside the box={tap}")
-    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    desk = page.evaluate("() => ({pos: getComputedStyle(document.querySelector('#node-I')).position,"
+                         " frames: getComputedStyle(document.querySelector('.arch .grp')).display})")
+    rec.step("Desktop window 500 px wide (mouse, dark mode)", "still the four-column diagram (boxes placed on the "
+             "canvas, stage frames shown), not the phone layout",
+             desk["pos"] == "absolute" and desk["frames"] != "none", f"box position={desk['pos']}, frames={desk['frames']}")
     page.set_viewport_size(vp)
+    page.emulate_media(color_scheme="light")
     page.goto(base + "design")
     wait_idle(page)
     page.wait_for_timeout(1000)
