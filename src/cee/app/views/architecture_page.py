@@ -16,7 +16,7 @@ from cee.app.architecture import EDGES, KINDS, MODULES, PRINCIPLE, Module
 # Layout: four columns (corpus, find, read, write), nodes stacked top to bottom.
 NODE_W, NODE_H, COL_X, ROW_Y0, ROW_DY = 200, 66, (10, 270, 530, 790), 44, 96
 CANVAS_W, CANVAS_H = 1000, 420
-STACK_W = 560   # below this container width (phones) the boxes stack in one column instead of the scaled canvas
+PHONE_W = 600   # touch screens (no hover) up to this width get the one-column layout; any desktop window keeps the canvas
 PLACE = {"S": (0, 0), "I": (0, 1), "DB": (0, 2),
          "Q": (1, 0), "R": (1, 1), "P": (1, 2), "F": (1, 3),
          "X": (2, 0), "C": (2, 1), "M": (2, 2),
@@ -82,7 +82,8 @@ def css(t: dict) -> str:
 .arch .head{{position:absolute;width:0;height:0}}
 .arch .head.down{{border-left:5px solid transparent;border-right:5px solid transparent;border-top:8px solid {t['ink']}}}
 .arch .head.right{{border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid {t['ink']}}}
-.arch-node{{position:absolute;box-sizing:border-box;width:{NODE_W}px;height:{NODE_H}px;padding:6px 10px;
+.arch-tog{{display:none}}
+.arch-node{{display:block;position:absolute;box-sizing:border-box;width:{NODE_W}px;height:{NODE_H}px;padding:6px 10px;
  border-radius:8px;cursor:help;outline:none;line-height:1.2}}
 .arch-node b{{display:block;font:700 14px 'Space Grotesk',sans-serif;padding-right:34px}}
 .arch-node.k-aicode b{{padding-right:40px}}
@@ -113,9 +114,10 @@ def css(t: dict) -> str:
 .arch-list li{{margin:.15rem 0 .7rem}}
 .arch-list .k{{font:700 11px 'JetBrains Mono',monospace;letter-spacing:.06em;color:{t['muted']}}}
 .arch-list p{{margin:.1rem 0;font-size:14px}}
-/* Phones (below STACK_W): no scaled canvas (tiny text, cut-off columns); the boxes stack in one column, a heading
-   per stage, an arrow between steps, and a tap opens the box's explanation in place. */
-@container (max-width:{STACK_W - 1}px){{
+/* Phones only (touch, no hover, up to PHONE_W wide; a desktop window of any width keeps the canvas): no scaled
+   canvas (tiny text, cut-off columns); the boxes stack in one column, a heading per stage, a line between steps.
+   A tap opens the box's explanation in place and a second tap closes it (the hidden checkbox in each box). */
+@media (hover:none) and (pointer:coarse) and (max-width:{PHONE_W}px){{
  .arch{{zoom:1;width:auto;height:auto}}
  .arch .grp,.arch .edge{{display:none}}
  .arch-node{{position:relative;left:auto !important;top:auto !important;width:auto;height:auto;margin:0 0 26px;padding:8px 12px}}
@@ -126,7 +128,9 @@ def css(t: dict) -> str:
   background:{t['ink']}}}
  .arch-tip,.arch-tip.up,.arch-tip.left{{position:static;display:none;visibility:visible;opacity:1;width:auto;margin:8px 0 2px;
   box-shadow:none;pointer-events:auto}}
- .arch-node:hover .arch-tip,.arch-node:focus .arch-tip,.arch-node:focus-within .arch-tip{{display:block}}
+ .arch-node:has(.arch-tog:checked) .arch-tip{{display:block}}
+ .arch-node:has(.arch-tog:checked){{box-shadow:0 0 0 3px {t['focus']}}}
+ .arch-node:hover,.arch-node:focus{{box-shadow:none}}
 }}
 </style>"""
 
@@ -150,10 +154,12 @@ def node_html(m: Module) -> str:
     # stacked (phone) layout: the first box of a stage carries the stage title; the last has no arrow after it
     group = f' data-group="{escape(GROUPS[col][2].upper())}"' if row == 0 else ""
     edge = (" first" if row == 0 and col == 0 else "") + (" last" if row == rows - 1 else "")
-    return (f'<div class="arch-node {KIND_CLASS[m.kind]}{edge}" id="node-{m.id}" data-module="{m.id}"{group} '
+    # a label around a hidden checkbox: on phones a tap toggles the explanation (CSS :has, no script)
+    return (f'<label class="arch-node {KIND_CLASS[m.kind]}{edge}" id="node-{m.id}" data-module="{m.id}"{group} '
             f'tabindex="0" role="button" aria-describedby="tip-{m.id}" style="left:{x}px;top:{y}px">'
+            f'<input type="checkbox" class="arch-tog" aria-hidden="true" tabindex="-1">'
             f'<span class="tag">{KIND_TAG[m.kind]}</span><b>{escape(m.label)}</b>'
-            f'<span class="sub">{escape(m.sub)}</span>{_tip(m)}</div>')
+            f'<span class="sub">{escape(m.sub)}</span>{_tip(m)}</label>')
 
 
 def diagram_html() -> str:
@@ -187,20 +193,14 @@ def page_html(dark: bool = False) -> str:
     return (css(DARK if dark else LIGHT) + f'<p class="arch-principle">{escape(PRINCIPLE)}</p>' + legend_html() + diagram_html())
 
 
-def _dark() -> bool:
-    try:
-        return getattr(st.context.theme, "type", None) == "dark"
-    except Exception:   # older runtimes or no context: the app's pinned light theme
-        return False
-
-
 def render() -> None:
     ui.eyebrow("How it works")
     st.title("Architecture")
     st.caption("How the engine answers a question. Hover over or tap a box, or move to it with the Tab key, to "
                "see what it does, whether AI or code does it, and the rule it enforces. The same text is "
                "listed under the diagram.")
-    dark = _dark()
-    st.html(page_html(dark))
+    # Always the light tokens: the app's theme is pinned to light (.streamlit/config.toml), while
+    # st.context.theme.type follows the device and said "dark" on a phone in dark mode: light text on the light page.
+    st.html(page_html())
     st.markdown("#### Every module")
-    st.html(css(DARK if dark else LIGHT) + list_html())
+    st.html(css(LIGHT) + list_html())
