@@ -188,6 +188,7 @@ prefix, e.g. `c1/...`). Only merged work appears here, and PRs never conflict on
 | 2026-12-01 | Search mode "?" tips fixed: each option shows its own sentence, Smart search names keywords plus meaning (local AI model); verify-cee hovers both, 0 real calls (#312) | none | sync to exp/hybrid |
 | 2026-12-08 | Phone layout: evidence chips wrap instead of squeezing the id, Demo toggle moved to the bottom of the sidebar, left swipe closes the sidebar; verify-cee ask-demo/filters/ask-layout PASS, 0 real calls (#314) | none | sync to exp/hybrid |
 | 2026-12-08 | Architecture page on phones: the diagram stacks in one column (tap opens a box's explanation), and iPhone text inflation is off; verify-cee architecture-page PASS, 0 real calls (#316) | none | sync to exp/hybrid |
+| 2026-12-08 | Architecture page: always light colours (dark-mode phones showed invisible text), phone layout only on touch phones, a tap opens and closes a box's explanation; verify-cee architecture-page PASS incl. touch + dark mode, 0 real calls (#318) | none | sync to exp/hybrid |
 
 ## Weekly score (from W6)
 
