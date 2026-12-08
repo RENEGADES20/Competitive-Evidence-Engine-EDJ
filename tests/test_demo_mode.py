@@ -463,5 +463,22 @@ def test_enter_after_a_pick_script_is_on_the_page_and_hidden(demo_app):
     from cee.app.views.ask_page import DEMO_ENTER_JS
     at = demo_app.run()
     assert any(DEMO_ENTER_JS.strip() in h.proto.body for h in at.get("html"))
-    assert ".st-key-cee-demo-js{display:none}" in ui.CSS
+    assert ".st-key-cee-demo-js,.st-key-cee-swipe-js{display:none}" in ui.CSS
     assert '[data-key="__creatable__"]' in str(ui.CSS)
+
+
+def test_demo_toggle_is_the_last_sidebar_item_not_pinned(demo_app):
+    """The toggle sits at the bottom of the sidebar, out of sight while it is closed (a phone visitor does not see it
+    on arrival); it is no longer pinned to the window corner."""
+    from cee.app import components as ui
+    at = demo_app.run()
+    assert [t.key for t in at.sidebar.toggle] == ["demo_mode"]
+    assert at.sidebar.toggle[0].value is True
+    assert "position:fixed" not in ui.CSS.split(".st-key-cee-demo{", 1)[1].split("}", 1)[0]
+
+
+def test_swipe_script_closes_the_sidebar_and_chips_wrap():
+    """Phones: a left swipe on the open sidebar clicks its collapse button; chips wrap instead of squeezing the id."""
+    from cee.app import components as ui
+    assert "stSidebarCollapseButton" in ui.SWIPE_JS and "touchend" in ui.SWIPE_JS
+    assert ".cee-chip{flex-wrap:wrap" in ui.CSS and "@media (max-width:640px)" in ui.CSS

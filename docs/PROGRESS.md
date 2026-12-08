@@ -185,6 +185,7 @@ prefix, e.g. `c1/...`). Only merged work appears here, and PRs never conflict on
 | 2026-11-30 | Ask sidebar on main shows the Search mode switch locked on Exact match, pointing to exp/hybrid; README (W12 status, Mac quick start, Hybrid search section) and RUN.md updated; verify-cee filters/ask-layout/ask-demo PASS, 0 real calls (#306) | none | main -> exp/hybrid sync: Smart search uses hybrid-norerank |
 | 2026-11-30 | Snapshots corpus-2026-11-19 (+ vectors) published as release assets; README and RUN link to the release (#308) | none | - |
 | 2026-11-30 | Live Ask has the demo's Question dropdown (30 bank questions or typed text); Search mode "?" tips replace the caption; snapshot card and Architecture diagram fit narrow windows; Coverage hides types nobody has; README runs the app from exp/hybrid; verify-cee PASS, 0 real calls (#310) | none | exp/hybrid sync: Smart search default |
+| 2026-12-01 | Search mode "?" tips fixed: each option shows its own sentence, Smart search names keywords plus meaning (local AI model); verify-cee hovers both, 0 real calls (#312) | none | sync to exp/hybrid |
 
 ## Weekly score (from W6)
 

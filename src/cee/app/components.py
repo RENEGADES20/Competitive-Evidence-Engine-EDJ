@@ -1,7 +1,8 @@
 """UI components for every page. Look and colours: docs/DESIGN.md.
 
 All extra CSS is the CSS constant below (injected once per page by inject_css). Components
-return nothing and draw with Streamlit built-ins or small HTML blocks. No custom JavaScript.
+return nothing and draw with Streamlit built-ins or small HTML blocks. JavaScript only where CSS cannot do it:
+SWIPE_JS below (close the sidebar with a swipe) and the combo-box Enter fix in views/ask_page.py.
 """
 from __future__ import annotations
 
@@ -55,7 +56,10 @@ CSS = f"""
   border-radius:999px;margin:.5rem .35rem 0 0;background:{SURFACE}}}
 .cee-chip a,.cee-chip .id{{font-family:'JetBrains Mono',monospace;font-size:.78rem;color:{INK} !important;text-decoration:none !important}}
 .cee-chip:hover{{background:{LIME}}}
-.cee-cite{{display:inline-flex;flex-direction:column;vertical-align:top;margin:0 .6rem 0 0}}
+/* narrow screens: the tier badge drops under the chunk id instead of squeezing it to a column of fragments */
+.cee-chip{{flex-wrap:wrap;max-width:100%;row-gap:.25rem}}
+.cee-chip a,.cee-chip .id{{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}}
+.cee-cite{{display:inline-flex;flex-direction:column;vertical-align:top;margin:0 .6rem 0 0;max-width:100%}}
 .cee-cite .cee-chip{{margin-right:0;align-self:flex-start}}
 .cee-cite-src{{font-size:.78rem;color:{MUTED};margin:.25rem 0 0 .4rem;max-width:26rem}}
 .cee-tier{{font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;
@@ -115,17 +119,22 @@ CSS = f"""
 .cee-trace{{font-family:'JetBrains Mono',monospace;font-size:.8rem;line-height:1.9;color:{INK}}}
 .cee-trace .m{{display:inline-block;width:1.5rem;font-weight:700}}
 .cee-trace .running .m{{color:{ORANGE}}} .cee-trace .done .m{{color:#3F6212}}
-.st-key-cee-demo{{position:fixed;left:.75rem;bottom:.6rem;z-index:1000001;width:auto !important;opacity:.45}}
+.st-key-cee-demo{{margin-top:1.4rem;padding-top:.8rem;border-top:1px solid {LINE};opacity:.55}}
 /* #303: hide the combo box's "Add: <typed text>" row (Streamlit 1.64 key __creatable__, always the last 40 px row)
    and the whole list when it is the only row; Enter still commits the typed text (Streamlit's own key handler) */
 [data-testid="stSelectboxVirtualDropdown"] [role="presentation"]:has(> [data-key="__creatable__"]){{display:none}}
 [data-testid="stSelectboxVirtualDropdown"] [role="listbox"] > [role="presentation"]:has([data-key="__creatable__"]){{margin-bottom:-40px}}
 [data-testid="stSelectboxVirtualDropdown"]:has([data-key="__creatable__"][aria-posinset="1"]){{display:none}}
-.st-key-cee-demo-js{{display:none}}
+.st-key-cee-demo-js,.st-key-cee-swipe-js{{display:none}}
 .st-key-cee-demo:hover{{opacity:1}} .st-key-cee-demo label p{{font-size:.72rem !important;color:{MUTED} !important}}
 .st-key-cee-demo-answer{{color:{INK};font-size:1.02rem;line-height:1.7;margin:.4rem 0 .9rem}}
 .st-key-cee-demo-answer h3{{font-size:1.02rem;font-weight:700;margin:1rem 0 .3rem;padding:0}}
 .st-key-cee-demo-answer ul{{margin:.2rem 0 .4rem}} .st-key-cee-demo-answer li{{margin:.1rem 0 .3rem}}
+@media (max-width:640px){{
+  .cee-chip{{border-radius:12px;padding:.25rem .35rem .25rem .65rem}}
+  .cee-tier{{white-space:normal}}
+  .cee-claim .lbl{{letter-spacing:.04em}}
+}}
 .cee-trace .skipped{{color:{MUTED}}} .cee-trace .failed{{color:#B91C1C;font-weight:700}} .cee-trace .stopped{{color:#92400E;font-weight:700}}
 </style>
 """
@@ -133,6 +142,33 @@ CSS = f"""
 
 def inject_css() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+# On a touch screen a left swipe that starts on the open sidebar closes it (it opens only from the top-left button).
+# Delegated listeners on the document, so they survive reruns; added once per window.
+SWIPE_JS = """<script>
+(() => { if (window.__ceeSwipe) return; window.__ceeSwipe = true;
+  let x0 = null, y0 = 0;
+  document.addEventListener('touchstart', (ev) => {
+    const sb = ev.target.closest && ev.target.closest('[data-testid="stSidebar"]');
+    const open = sb && sb.getAttribute('aria-expanded') === 'true' && ev.touches.length === 1;
+    x0 = open ? ev.touches[0].clientX : null; y0 = ev.touches[0].clientY;
+  }, {passive: true});
+  document.addEventListener('touchend', (ev) => {
+    if (x0 === null) return;
+    const t = ev.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
+    if (dx > -60 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+    const b = document.querySelector('[data-testid="stSidebarCollapseButton"] button, '
+                                     + '[data-testid="stSidebar"] [data-testid="stBaseButton-headerNoPadding"]');
+    if (b) b.click();
+  }, {passive: true});
+})();
+</script>"""
+
+
+def inject_js() -> None:
+    with st.container(key="cee-swipe-js"):   # hidden by CSS; the script only
+        st.html(SWIPE_JS, unsafe_allow_javascript=True)
 
 
 def _html(s: str, where=None) -> None:
