@@ -28,6 +28,9 @@ TIER_COLORS = {
 
 CSS = f"""
 <style>
+/* iOS Safari enlarges text inside blocks wider than the screen unless the root says not to (Streamlit sets
+   it on body only) */
+html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}
 .cee-mono{{font-family:'JetBrains Mono',monospace}}
 .cee-ticker{{background:{INK};color:#F5F5F4;overflow:hidden;white-space:nowrap;border-radius:6px;margin-bottom:1.4rem}}
 .cee-ticker .track{{display:inline-block;padding:.5rem 0;animation:cee-scroll 45s linear infinite;

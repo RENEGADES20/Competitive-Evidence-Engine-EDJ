@@ -1105,6 +1105,29 @@ def feature_architecture_page(page, base, rec, ctx):
              listed, f"{items.count()} items")
     figures = re.search(r"\$\s?\d|\d[\d,]*\s?(billion|million)", body, re.I)
     rec.step("Look for firm figures", "none on the page", not figures, figures.group(0) if figures else "none")
+    # phone size: the boxes stack in one column (no overlap, no sideways scroll); a tap opens the explanation in place
+    vp = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(800)
+    ph = page.evaluate(
+        "() => { const rs = [...document.querySelectorAll('.arch-node')].map(e => e.getBoundingClientRect());"
+        " let overlap = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {"
+        "  const a = rs[i], b = rs[j]; if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap++; }"
+        " const w = document.querySelector('.arch-wrap');"
+        " const down = rs.every((r, i) => i === 0 || r.top > rs[i - 1].bottom);"
+        " return {overlap, down, sideways: w.scrollWidth > w.clientWidth + 1}; }")
+    page.locator("#node-P").click()
+    page.wait_for_timeout(300)
+    tap = page.evaluate("() => { const t = document.querySelector('#tip-P').getBoundingClientRect(),"
+                        " n = document.querySelector('#node-P').getBoundingClientRect();"
+                        " return t.height > 0 && t.left >= n.left && t.right <= n.right + 1 && t.bottom <= n.bottom + 1; }")
+    rec.step("Phone size (390x844): look at the diagram, tap 'Plan sub-questions'",
+             "the boxes stack top to bottom with no overlap and no sideways scroll; the tap opens its explanation "
+             "inside the box", ph["overlap"] == 0 and ph["down"] and not ph["sideways"] and tap,
+             f"overlapping pairs={ph['overlap']}, stacked={ph['down']}, sideways scroll={ph['sideways']}, "
+             f"explanation inside the box={tap}")
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.set_viewport_size(vp)
     page.goto(base + "design")
     wait_idle(page)
     page.wait_for_timeout(1000)
