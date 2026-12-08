@@ -69,18 +69,41 @@ def test_nav_has_architecture_and_no_design_page():
 
 
 def test_phone_layout_stacks_the_boxes():
-    """Below STACK_W the canvas gives way to one column: a stage title on each stage's first box, no connector
-    after each stage's last box; the rules come last so they win over the canvas rules."""
+    """Touch phones only (no hover, up to PHONE_W): one column, a stage title on each stage's first box, no connector
+    after each stage's last box; the rules come last so they win over the canvas rules. A desktop window of any width
+    keeps the canvas (no container or width-only query)."""
     html = page.page_html()
     style = html.split("</style>")[0]
-    assert f"@container (max-width:{page.STACK_W - 1}px)" in style
+    query = f"@media (hover:none) and (pointer:coarse) and (max-width:{page.PHONE_W}px)"
+    assert query in style and "@container (max-width:5" not in style
     assert style.rstrip().endswith("}"), "the phone block closes"
-    assert style.index(f"(max-width:{page.STACK_W - 1}px)") > style.index(".arch-list p{")
+    assert style.index(query) > style.index(".arch-list p{")
     for col, rows, title in page.GROUPS:
         first = next(m for m, (c, r) in page.PLACE.items() if c == col and r == 0)
         last = next(m for m, (c, r) in page.PLACE.items() if c == col and r == rows - 1)
         assert re.search(rf'id="node-{first}"[^>]*data-group="{re.escape(title.upper())}"', html)
         assert re.search(rf'class="arch-node [^"]*\blast\b[^"]*" id="node-{last}"', html)
+
+
+def test_a_tap_toggles_the_explanation_without_script():
+    """Each box is a label around a hidden checkbox; on phones the explanation shows while it is checked, so a
+    second tap closes it."""
+    html = page.page_html()
+    assert html.count('<input type="checkbox" class="arch-tog"') == len(A.MODULES)
+    assert ".arch-node:has(.arch-tog:checked) .arch-tip{display:block}" in html
+    assert "<script" not in html
+
+
+def test_render_always_uses_the_light_tokens(monkeypatch):
+    """The theme is pinned to light; st.context.theme.type follows the device (dark on a phone in dark mode), which
+    drew light text on the light page."""
+    shown = []
+    monkeypatch.setattr(page.st, "html", lambda h, **k: shown.append(h))
+    for name in ("title", "caption", "markdown"):
+        monkeypatch.setattr(page.st, name, lambda *a, **k: None)
+    monkeypatch.setattr(page.ui, "eyebrow", lambda *a, **k: None)
+    page.render()
+    assert shown and all(page.LIGHT["ink"] in h and page.DARK["surface"] not in h for h in shown)
 
 
 def test_root_disables_ios_text_inflation():
