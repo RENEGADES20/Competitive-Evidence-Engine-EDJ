@@ -548,14 +548,13 @@ EMPTY_TEXT = ("No question yet. Type one above and click Ask; the answer appears
 
 
 def demo_toggle() -> bool:
-    """#301: a small, muted toggle pinned to the bottom-left corner of the window (components.CSS,
-    .st-key-cee-demo, position:fixed). It is drawn in the main area, not the sidebar: a collapsed sidebar is moved
-    off-screen with a transform, which would take a fixed child with it. No help, no caption: the toggle is the only
-    visible sign of the mode."""
+    """#301: a small, muted toggle, the last item in the sidebar (components.CSS, .st-key-cee-demo): it is out of sight
+    until the sidebar is opened, so a phone visitor does not see it on arrival. No help, no caption: the toggle is the
+    only visible sign of the mode. Call it after the other sidebar widgets."""
     from cee.app.demo.replay import demo_default
     if DEMO_KEY not in st.session_state:
         st.session_state[DEMO_KEY] = demo_default(st.query_params)
-    with st.container(key="cee-demo"):
+    with st.sidebar, st.container(key="cee-demo"):
         on = st.toggle("Demo", key=DEMO_KEY)
     return bool(on)
 

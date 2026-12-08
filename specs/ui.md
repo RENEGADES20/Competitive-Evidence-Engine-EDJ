@@ -6,7 +6,8 @@ Rules: [CLAUDE.md](../CLAUDE.md). Design: [ARCHITECTURE.md](../docs/ARCHITECTURE
 ## Purpose
 
 A deliberately plain Streamlit app: ask, read, click a citation to see the source, see what
-the corpus covers, leave feedback. No accounts, no mobile, no alerts.
+the corpus covers, leave feedback. No accounts, no alerts. Phones get the same pages: evidence chips wrap to
+fit, and the sidebar opens from the top-left button and closes with a left swipe.
 
 ## Reference projects
 
@@ -82,8 +83,9 @@ For on-site demos: the Ask page replays a stored answer for one of the 30 eval q
 call, no search and no `cee.ask.ask` at demo time. Live mode is unchanged. Apart from the toggle and the question box,
 the page is identical to live mode (#301): no visible text says "demo", "prepared" or "replay".
 
-- **Switch.** A small, muted "Demo" toggle pinned to the bottom-left corner of the window (`position:fixed` on
-  `.st-key-cee-demo`, drawn in the main area so it stays put when the sidebar is collapsed). No help icon, no caption.
+- **Switch.** A small, muted "Demo" toggle, the last item in the sidebar (`.st-key-cee-demo`): out of sight while the
+  sidebar is closed, so a phone visitor (the sidebar starts closed there) does not see it on arrival. No help icon,
+  no caption.
   It starts on with `?demo=1` in the address or `CEE_DEMO=1` (`scripts/run_demo.ps1` / `scripts/run_demo.sh` set it
   and `LLM_PROVIDER=mock`; prefer them, the address shows `?demo=1`). Filters stay visible and are silently ignored.
 - **Question.** The live "Question" text box becomes one combo box with the same label, place and placeholder
@@ -171,7 +173,7 @@ the page is identical to live mode (#301): no visible text says "demo", "prepare
   (another click interrupted the run).
 - Architecture page: every module of the diagram shows its explanation on hover and on keyboard
   focus, and the list under the diagram holds the same text (#270).
-- Demo mode (#299, #301): with the toggle on (bottom-left corner, the only visible sign), one of the 30 questions
+- Demo mode (#299, #301): with the toggle on (bottom of the sidebar, the only visible sign), one of the 30 questions
   replays plan, evidence cards and a cited narrative answer (at most 250 words) in 5 s or less with no model call; a
   question with no close match gets live's "No evidence" result; no visible text says demo, prepared or replay; with
   it off, the Ask page is the live one.

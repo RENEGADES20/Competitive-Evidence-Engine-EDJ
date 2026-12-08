@@ -12,6 +12,7 @@ from cee.app.views import ask_page, coverage_page, architecture_page, source_pag
 
 st.set_page_config(page_title="Competitive Evidence Engine", layout="wide")
 ui.inject_css()
+ui.inject_js()
 
 pages = [st.Page(ask_page.render, title="Ask", url_path="ask", default=True),
          st.Page(coverage_page.render, title="Coverage", url_path="coverage"),
