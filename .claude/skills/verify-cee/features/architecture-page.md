@@ -18,6 +18,9 @@ gives the README diagram its labels.
 - `arch-focus`: Tab moves focus to the next box (`tabindex="0"`), and the focused box shows the
   same explanation.
 - `arch-list`: under the diagram, a numbered list holds every module with the same text.
+- `arch-phone`: below 560 px of width (phones) the diagram is not a scaled canvas: the boxes stack in one column (a
+  heading per stage, a short line between steps), with no overlap and no sideways scroll; tapping a box opens its
+  explanation inside it.
 - `arch-clean`: no firm figures, no script, no network fetch; `/design` no longer serves the
   Design gallery.
 
@@ -39,6 +42,9 @@ Preconditions: baseline (the page reads no database; the footer does).
   `#node-M` (Evidence matrix), `#tip-M` is visible and holds its `rule`.
 - **List.** `ol.arch-list` has one item per module, each holding that module's rule.
 - **No figures.** The page text has no `$<digit>`, "billion" or "million" figure.
+- **Phone.** Set the viewport to 390x844. No two `.arch-node` boxes overlap, each is below the one before, and
+  `.arch-wrap` does not scroll sideways. Click `#node-P`: `#tip-P` shows inside the box (screenshot). Blur, restore
+  the viewport.
 - **Old address.** `<app>/design` does not show "Design language".
 
 README images: `python scripts/verify_cee.py shots` (after `launch`) saves answer, source, gap and
@@ -50,7 +56,11 @@ architecture (Search hovered) into the run's `shots/` folder and copies them to 
   draws SVG will render nothing. The explanation boxes are CSS only (`:hover`, `:focus`); there is
   no JavaScript and no iframe, so the driver needs no frame handling.
 - The explanation opens beside the box (right of the two left columns, left of the two right
-  ones) so it is never clipped by the diagram's scroll area.
+  ones) so it is never clipped by the diagram's scroll area. In the phone layout it opens inside the box instead.
+- The phone layout is a container query on `.arch-wrap` (`STACK_W`), not a viewport media query, and its rules sit at
+  the end of the style block so they win over the canvas rules of the same specificity.
+- iPhone Safari enlarges text inside blocks wider than the screen unless `html` sets `-webkit-text-size-adjust:100%`
+  (`components.CSS`; Streamlit sets it on `body` only). Chromium does not do this, so the driver cannot show it.
 - `inner_text` of a hidden explanation is empty: read it only after the hover or focus.
 - The app's theme is pinned to light; the page switches to a dark token set only when
   `st.context.theme.type` is `dark`.
